@@ -19,6 +19,35 @@ class WorkshopDepositTest extends TestCase
         $this->withoutMiddleware();
     }
 
+    public function test_paid_deposit_is_reduced_by_each_goods_receipt(): void
+    {
+        $account = Account::query()->create(['name' => 'Store A', 'status' => true]);
+        $workshop = DebtSubject::query()->create([
+            'account_id' => $account->id,
+            'name' => 'Xưởng Vũ Hòa',
+            'interest_rate_percent' => 0,
+            'initial_debt' => 0,
+        ]);
+        $cash = FinAccount::query()->create([
+            'account_id' => $account->id,
+            'name' => 'Cash',
+            'type' => 'cash',
+            'initial_balance' => 60000000,
+            'balance' => 60000000,
+        ]);
+
+        $this->postDebt($account, $workshop, 'deposit_paid', 'pay_principal', 50000000, '2026-11-29 09:00:00', $cash->id);
+        $this->assertBalance($account, 0, 50000000);
+
+        $this->postDebt($account, $workshop, 'goods_received', 'borrow', 30000000, '2026-11-29 10:00:00');
+        $this->assertBalance($account, 0, 20000000);
+
+        $this->postDebt($account, $workshop, 'goods_received', 'borrow', 10000000, '2026-11-30 10:00:00');
+        $this->assertBalance($account, 0, 10000000);
+        $this->assertSame(10000000.0, (float) $cash->fresh()->balance);
+        $this->assertSame(1, FinTransaction::query()->where('account_id', $account->id)->count());
+    }
+
     public function test_goods_receipts_use_existing_deposit_before_creating_workshop_debt(): void
     {
         $account = Account::query()->create(['name' => 'Store A', 'status' => true]);

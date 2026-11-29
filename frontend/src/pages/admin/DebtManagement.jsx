@@ -40,7 +40,7 @@ const isGoodsDebtTransaction = (tx) => {
         || (!tx.entry_type && tx.type === 'borrow' && !tx.fin_transaction_id && !tx.fin_account_id);
 };
 
-const createEmptyGoodsForm = () => ({ transaction_date: getCurrentDateTime(), amount: '', note: '' });
+const createEmptyQuickForm = () => ({ id: null, action: 'deposit', entry_type: null, transaction_date: getCurrentDateTime(), amount: '', note: '', fin_account_id: '' });
 
 const createEmptyTransactionForm = () => ({
     id: null,
@@ -82,7 +82,8 @@ export default function DebtManagement() {
 
     // Quick Transaction Input
     const [newTx, setNewTx] = useState(createEmptyTransactionForm);
-    const [goodsForm, setGoodsForm] = useState(createEmptyGoodsForm);
+    const [quickForm, setQuickForm] = useState(createEmptyQuickForm);
+    const [advancedOpen, setAdvancedOpen] = useState(false);
     const [saving, setSaving] = useState(false);
 
     const loadSubjects = useCallback(async () => {
@@ -137,7 +138,9 @@ export default function DebtManagement() {
     }, [loadTransactions]);
 
     useEffect(() => {
-        setGoodsForm(createEmptyGoodsForm());
+        setQuickForm(createEmptyQuickForm());
+        setNewTx(createEmptyTransactionForm());
+        setAdvancedOpen(false);
     }, [activeSubjectId]);
 
     const handleSaveSubject = async () => {
@@ -168,6 +171,23 @@ export default function DebtManagement() {
     };
 
     const handleEditTransaction = (tx) => {
+        if (isGoodsDebtTransaction(tx) || [DEPOSIT_OPENING_TYPE, DEPOSIT_PAID_TYPE].includes(tx.entry_type)) {
+            setAdvancedOpen(false);
+            setQuickForm({
+                id: tx.id,
+                action: isGoodsDebtTransaction(tx) ? 'goods' : 'deposit',
+                entry_type: isGoodsDebtTransaction(tx) ? 'goods_received' : tx.entry_type,
+                transaction_date: toDateTimeInputValue(tx.transaction_date),
+                amount: Math.round(Number(tx.amount) || 0).toString(),
+                note: tx.note || '',
+                fin_account_id: tx.fin_account_id ? String(tx.fin_account_id) : '',
+            });
+            document.getElementById('workshop-entry-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return;
+        }
+
+        setAdvancedOpen(true);
+        requestAnimationFrame(() => document.getElementById('advanced-transaction-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
         const isGoodsDebt = isGoodsDebtTransaction(tx);
         const formType = isGoodsDebt ? GOODS_DEBT_TYPE : (tx.entry_type || tx.type);
 
@@ -245,26 +265,33 @@ export default function DebtManagement() {
         }
     };
 
-    const handleSaveGoods = async () => {
-        if (!activeSubjectId || !goodsForm.amount || Number(goodsForm.amount) <= 0) {
-            return alert('Vui lòng chọn xưởng và nhập giá trị hàng lớn hơn 0');
+    const handleSaveQuick = async () => {
+        if (!activeSubjectId || Number(quickForm.amount) <= 0 || !quickForm.transaction_date) {
+            return alert('Vui lòng nhập số tiền và ngày giao dịch');
+        }
+        const isDeposit = quickForm.action === 'deposit';
+        const entryType = isDeposit ? (quickForm.entry_type || DEPOSIT_PAID_TYPE) : 'goods_received';
+        const fundAccountId = quickForm.fin_account_id || (fundAccounts.length === 1 ? String(fundAccounts[0].id) : '');
+        if (entryType === DEPOSIT_PAID_TYPE && !fundAccountId) {
+            return alert('Vui lòng chọn quỹ đã dùng để cọc tiền');
         }
         setSaving(true);
         try {
             await financeApi.saveDebtTransaction({
+                id: quickForm.id,
                 debt_subject_id: activeSubjectId,
-                transaction_date: toApiDateTimeValue(goodsForm.transaction_date),
-                type: 'borrow',
-                entry_type: 'goods_received',
-                skip_finance_transaction: true,
-                amount: goodsForm.amount,
-                note: goodsForm.note,
+                transaction_date: toApiDateTimeValue(quickForm.transaction_date),
+                type: isDeposit ? 'pay_principal' : 'borrow',
+                entry_type: entryType,
+                amount: quickForm.amount,
+                note: quickForm.note,
+                fin_account_id: entryType === DEPOSIT_PAID_TYPE ? fundAccountId : null,
             });
-            setGoodsForm(createEmptyGoodsForm());
+            setQuickForm({ ...createEmptyQuickForm(), action: quickForm.action, fin_account_id: fundAccountId });
             loadTransactions();
             loadSubjects();
         } catch (e) {
-            alert(e.response?.data?.message || 'Lỗi khi lưu lần lấy hàng');
+            alert(e.response?.data?.message || 'Lỗi khi lưu giao dịch');
         } finally {
             setSaving(false);
         }
@@ -275,6 +302,7 @@ export default function DebtManagement() {
         try {
             await financeApi.deleteDebtTransaction(id);
             if (newTx.id === id) resetTransactionForm();
+            if (quickForm.id === id) setQuickForm(createEmptyQuickForm());
             loadTransactions();
             loadSubjects();
         } catch {
@@ -283,7 +311,6 @@ export default function DebtManagement() {
     };
 
     const activeSubject = subjects.find(s => s.id === activeSubjectId);
-    const isEditingTransaction = Boolean(newTx.id);
     const isGoodsDebtForm = newTx.type === GOODS_DEBT_TYPE;
     const isCashlessForm = isGoodsDebtForm || newTx.type === DEPOSIT_OPENING_TYPE;
     const isNewGoodsDebtSubject = newTx.debt_subject_id === NEW_GOODS_DEBT_SUBJECT_VALUE;
@@ -291,13 +318,11 @@ export default function DebtManagement() {
         && Number(newTx.amount) > 0
         && (isCashlessForm || Boolean(newTx.fin_account_id))
         && (!isGoodsDebtForm || (Boolean(newTx.debt_subject_id) && (!isNewGoodsDebtSubject || Boolean(newTx.new_subject_name.trim()))));
-    const goodsBalanceBefore = activeSubject ? Number(activeSubject.initial_debt || 0) + transactions
-        .filter(tx => tx.transaction_date <= toApiDateTimeValue(goodsForm.transaction_date))
-        .reduce((balance, tx) => balance + (tx.type === 'borrow' ? Number(tx.amount) : tx.type === 'pay_principal' ? -Number(tx.amount) : 0), 0) : 0;
-    const goodsAmount = Number(goodsForm.amount) || 0;
-    const goodsDepositBefore = Math.max(0, -goodsBalanceBefore);
-    const goodsDepositApplied = Math.min(goodsDepositBefore, goodsAmount);
-    const goodsBalanceAfter = goodsBalanceBefore + goodsAmount;
+    const quickAmount = Number(quickForm.amount) || 0;
+    const currentBalance = activeSubject ? Number(activeSubject.remaining_debt) - Number(activeSubject.deposit_balance) : 0;
+    const editedQuickTransaction = transactions.find(tx => tx.id === quickForm.id);
+    const balanceAfterQuick = currentBalance + (editedQuickTransaction ? (editedQuickTransaction.type === 'borrow' ? -1 : 1) * Number(editedQuickTransaction.amount) : 0)
+        + (quickForm.action === 'deposit' ? -quickAmount : quickAmount);
 
     return (
         <div className="p-4 md:p-6 bg-[#f8f9fa] min-h-screen font-sans">
@@ -335,11 +360,11 @@ export default function DebtManagement() {
                 {/* Global Stats Group */}
                 <div className="flex gap-3 shrink-0">
                     <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm w-[190px]">
-                        <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tổng dư nợ hiện tại</p>
+                        <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tổng tôi còn nợ</p>
                         <h3 className="text-[16px] font-bold text-red-600 truncate">{formatCurrency(summary.total_debt)}</h3>
                     </div>
                     <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm w-[190px]">
-                        <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tiền đang cọc tại xưởng</p>
+                        <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tổng xưởng còn nợ tôi</p>
                         <h3 className="text-[16px] font-bold text-teal-600 truncate">{formatCurrency(summary.total_deposit)}</h3>
                     </div>
                     <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm w-[190px]">
@@ -382,20 +407,18 @@ export default function DebtManagement() {
                                     </div>
                                 </div>
                                 <div className="space-y-0.5">
-                                    <div className="flex justify-between text-[12px]">
-                                        <span className="text-gray-400">Còn nợ:</span>
-                                        <span className="font-bold text-gray-700">{formatCurrency(sub.remaining_debt)}</span>
+                                    <div className="flex justify-between gap-2 text-[12px]">
+                                        <span className={Number(sub.deposit_balance) > 0 ? 'text-teal-700' : 'text-gray-500'}>
+                                            {Number(sub.deposit_balance) > 0 ? 'Xưởng còn nợ tôi:' : 'Tôi còn nợ:'}
+                                        </span>
+                                        <span className={`font-bold ${Number(sub.deposit_balance) > 0 ? 'text-teal-700' : 'text-gray-700'}`}>
+                                            {formatCurrency(Number(sub.deposit_balance) > 0 ? sub.deposit_balance : sub.remaining_debt)}
+                                        </span>
                                     </div>
-                                    {Number(sub.deposit_balance) > 0 && (
-                                        <div className="flex justify-between text-[12px]">
-                                            <span className="text-teal-600">Xưởng giữ cọc:</span>
-                                            <span className="font-bold text-teal-700">{formatCurrency(sub.deposit_balance)}</span>
-                                        </div>
-                                    )}
-                                    <div className="flex justify-between text-[11px]">
+                                    {Number(sub.interest_rate_percent) > 0 && <div className="flex justify-between text-[11px]">
                                         <span className="text-gray-400">Lãi:</span>
                                         <span className="font-medium text-orange-500">{sub.interest_rate_percent}% | {formatCurrency(sub.monthly_interest)}</span>
-                                    </div>
+                                    </div>}
                                 </div>
                             </div>
                         ))}
@@ -406,309 +429,174 @@ export default function DebtManagement() {
                 </div>
             </div>
 
-            {/* Goods receipt and automatic deposit application */}
             {activeSubject && (
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 mb-5">
-                    <div className="flex items-center gap-2 mb-4">
-                        <span className="material-symbols-outlined text-red-600">local_shipping</span>
-                        <h2 className="text-[15px] font-bold text-gray-800">Lấy hàng từ xưởng</h2>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
-                        <label className="text-[12px] font-semibold text-gray-600">Xưởng
-                            <input className="w-full mt-1 rounded-lg border-gray-200 bg-gray-50 text-[13px] font-bold" value={activeSubject.name} readOnly />
-                        </label>
-                        <label className="text-[12px] font-semibold text-gray-600">Giá trị hàng
-                            <input className="w-full mt-1 rounded-lg border-gray-200 text-[13px] font-bold" inputMode="numeric" placeholder="Nhập số tiền..." value={goodsForm.amount ? String(goodsForm.amount).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''} onChange={e => setGoodsForm({...goodsForm, amount: e.target.value.replace(/\D/g, '')})} />
-                        </label>
-                        <label className="text-[12px] font-semibold text-gray-600">Ngày lấy hàng
-                            <input type="datetime-local" className="w-full mt-1 rounded-lg border-gray-200 text-[13px]" value={goodsForm.transaction_date} onChange={e => setGoodsForm({...goodsForm, transaction_date: e.target.value})} />
-                        </label>
-                        <label className="text-[12px] font-semibold text-gray-600">Diễn giải
-                            <input className="w-full mt-1 rounded-lg border-gray-200 text-[13px]" placeholder="VD: Lấy hàng đợt 1" value={goodsForm.note} onChange={e => setGoodsForm({...goodsForm, note: e.target.value})} />
-                        </label>
-                    </div>
-                    <div className="grid grid-cols-2 lg:grid-cols-4 rounded-xl bg-teal-50 border border-teal-100 overflow-hidden mb-4">
+                <div id="workshop-entry-form" className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 mb-5">
+                    <h2 className="text-[16px] font-bold text-gray-800 mb-4">
+                        {quickForm.id ? 'Sửa giao dịch' : `Ghi giao dịch với ${activeSubject.name}`}
+                    </h2>
+                    <div className="flex flex-wrap gap-2 mb-4">
                         {[
-                            ['Cọc tại thời điểm lấy hàng', goodsDepositBefore],
-                            ['Tự trừ cọc', goodsDepositApplied],
-                            ['Cọc còn lại', Math.max(0, -goodsBalanceAfter)],
-                            ['Nợ sau lần lấy hàng', Math.max(0, goodsBalanceAfter)],
-                        ].map(([label, value]) => (
-                            <div key={label} className="px-4 py-3 text-center border-r border-teal-100 last:border-r-0">
-                                <div className="text-[11px] text-teal-700 font-semibold">{label}</div>
-                                <div className="text-[17px] text-teal-800 font-bold tabular-nums">{formatCurrency(value)}</div>
-                            </div>
+                            ['deposit', 'Đã cọc cho xưởng'],
+                            ['goods', 'Đã lấy hàng'],
+                        ].map(([action, label]) => (
+                            <button
+                                key={action}
+                                type="button"
+                                onClick={() => {
+                                    if (quickForm.action !== action) setQuickForm({ ...createEmptyQuickForm(), action, fin_account_id: quickForm.fin_account_id });
+                                }}
+                                className={`px-4 py-2 rounded-lg text-[13px] font-bold border ${quickForm.action === action ? 'bg-teal-600 border-teal-600 text-white' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'}`}
+                            >{label}</button>
                         ))}
                     </div>
-                    <div className="flex items-center justify-between gap-3 flex-wrap">
-                        <p className="text-[11px] text-gray-500">Tiền cọc được cấn trừ tự động; thao tác này không tạo phiếu thu/chi quỹ.</p>
-                        <button onClick={handleSaveGoods} disabled={saving || loading || goodsAmount <= 0 || !goodsForm.transaction_date} className="bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white px-5 py-2 rounded-lg text-[13px] font-bold">Lưu lần lấy hàng</button>
+                    <form onSubmit={e => { e.preventDefault(); handleSaveQuick(); }}>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                            <label className="text-[12px] font-semibold text-gray-600">Số tiền
+                                <input
+                                    className="w-full mt-1 rounded-lg border-gray-200 text-[16px] font-bold"
+                                    inputMode="numeric"
+                                    placeholder="Nhập số tiền"
+                                    value={quickForm.amount ? String(quickForm.amount).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''}
+                                    onChange={e => setQuickForm({ ...quickForm, amount: e.target.value.replace(/\D/g, '') })}
+                                />
+                            </label>
+                            <label className="text-[12px] font-semibold text-gray-600">Ngày
+                                <input type="datetime-local" className="w-full mt-1 rounded-lg border-gray-200 text-[13px]" value={quickForm.transaction_date} onChange={e => setQuickForm({ ...quickForm, transaction_date: e.target.value })} />
+                            </label>
+                            <label className="text-[12px] font-semibold text-gray-600">Ghi chú (nếu cần)
+                                <input className="w-full mt-1 rounded-lg border-gray-200 text-[13px]" placeholder="Có thể để trống" value={quickForm.note} onChange={e => setQuickForm({ ...quickForm, note: e.target.value })} />
+                            </label>
+                        </div>
+                        {quickForm.action === 'deposit' && quickForm.entry_type !== DEPOSIT_OPENING_TYPE && (
+                            <div className="mt-3">
+                                {fundAccounts.length === 1 ? (
+                                    <p className="text-[12px] text-gray-500">Chi từ quỹ: <span className="font-semibold text-gray-700">{fundAccounts[0].name}</span></p>
+                                ) : fundAccounts.length > 1 ? (
+                                    <label className="text-[12px] font-semibold text-gray-600">Chi từ quỹ
+                                        <select className="block w-full md:w-64 mt-1 rounded-lg border-gray-200 text-[13px]" value={quickForm.fin_account_id} onChange={e => setQuickForm({ ...quickForm, fin_account_id: e.target.value })}>
+                                            <option value="">Chọn quỹ đã dùng</option>
+                                            {fundAccounts.map(acc => <option key={acc.id} value={acc.id}>{acc.name}</option>)}
+                                        </select>
+                                    </label>
+                                ) : (
+                                    <p className="text-[12px] text-red-600">Cần tạo tài khoản tiền mặt hoặc ngân hàng trước khi ghi khoản cọc mới.</p>
+                                )}
+                            </div>
+                        )}
+                        {quickAmount > 0 && (
+                            <p className="mt-4 text-[13px] text-gray-600">
+                                Sau khi lưu: <strong className={balanceAfterQuick < 0 ? 'text-teal-700' : 'text-red-600'}>
+                                    {balanceAfterQuick < 0 ? `Xưởng còn nợ tôi ${formatCurrency(-balanceAfterQuick)}` : balanceAfterQuick > 0 ? `Tôi còn nợ ${formatCurrency(balanceAfterQuick)}` : 'Đã cân bằng 0đ'}
+                                </strong>
+                            </p>
+                        )}
+                        <div className="mt-4 flex gap-2">
+                            <button type="submit" disabled={saving || loading || quickAmount <= 0 || !quickForm.transaction_date || (quickForm.action === 'deposit' && quickForm.entry_type !== DEPOSIT_OPENING_TYPE && !quickForm.fin_account_id && fundAccounts.length !== 1)} className="bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white px-5 py-2 rounded-lg text-[13px] font-bold">
+                                {quickForm.id ? 'Lưu sửa' : 'Lưu giao dịch'}
+                            </button>
+                            {quickForm.id && <button type="button" onClick={() => setQuickForm(createEmptyQuickForm())} className="px-4 py-2 rounded-lg border border-gray-200 text-[13px] font-bold text-gray-600">Hủy sửa</button>}
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {activeSubject && (
+                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden mb-5">
+                    <div className="px-5 py-3 border-b border-gray-100 flex justify-between items-center gap-3">
+                        <h2 className="text-[14px] font-bold text-gray-800">Lịch sử: {activeSubject.name}</h2>
+                        <span className="text-[12px] text-gray-500">Số dư ban đầu: {formatCurrency(activeSubject.initial_debt)}</span>
+                    </div>
+                    <div className="overflow-x-auto max-h-[65vh] overflow-y-auto custom-scrollbar">
+                        <table className="w-full min-w-[720px] text-left">
+                            <thead className="sticky top-0 z-10 bg-gray-100 text-[12px] text-gray-600">
+                                <tr>
+                                    <th className="py-3 px-4">Ngày</th>
+                                    <th className="py-3 px-4">Giao dịch</th>
+                                    <th className="py-3 px-4">Ghi chú</th>
+                                    <th className="py-3 px-4 text-right">Số tiền</th>
+                                    <th className="py-3 px-4 text-right">Còn nợ sau giao dịch</th>
+                                    <th className="py-3 px-4 text-center">Sửa/Xóa</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                                {transactions.length === 0 ? (
+                                    <tr><td colSpan="6" className="py-12 text-center text-gray-400 text-[13px]">Chưa có giao dịch.</td></tr>
+                                ) : transactions.map(tx => {
+                                    const label = isGoodsDebtTransaction(tx) ? 'Đã lấy hàng'
+                                        : [DEPOSIT_OPENING_TYPE, DEPOSIT_PAID_TYPE].includes(tx.entry_type) ? 'Đã cọc cho xưởng'
+                                            : tx.entry_type === DEPOSIT_REFUND_TYPE ? 'Xưởng hoàn cọc'
+                                                : tx.type === 'borrow' ? 'Vay tiền'
+                                                    : tx.type === 'pay_principal' ? 'Trả nợ gốc' : 'Trả tiền lãi';
+                                    return (
+                                        <tr key={tx.id} className="hover:bg-gray-50 text-[13px]">
+                                            <td className="py-3 px-4 text-gray-500 whitespace-nowrap">{formatDateString(tx.transaction_date)}</td>
+                                            <td className="py-3 px-4 font-semibold text-gray-800">{label}</td>
+                                            <td className="py-3 px-4 text-gray-600">{tx.note || '—'}</td>
+                                            <td className="py-3 px-4 text-right font-bold whitespace-nowrap">{formatCurrency(tx.amount)}</td>
+                                            <td className={`py-3 px-4 text-right font-bold whitespace-nowrap ${Number(tx.deposit_balance) > 0 ? 'text-teal-700' : 'text-red-600'}`}>
+                                                {Number(tx.deposit_balance) > 0 ? `Xưởng nợ tôi ${formatCurrency(tx.deposit_balance)}` : Number(tx.remaining_debt) > 0 ? `Tôi còn nợ ${formatCurrency(tx.remaining_debt)}` : '0đ'}
+                                            </td>
+                                            <td className="py-3 px-4 text-center whitespace-nowrap">
+                                                <button onClick={() => handleEditTransaction(tx)} className="text-blue-600 hover:bg-blue-50 rounded p-1" title="Sửa giao dịch"><span className="material-symbols-outlined text-[18px]">edit</span></button>
+                                                <button onClick={() => handleDeleteTransaction(tx.id)} className="text-red-600 hover:bg-red-50 rounded p-1" title="Xóa giao dịch"><span className="material-symbols-outlined text-[18px]">delete</span></button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             )}
 
-            {/* Transactions Section */}
             {activeSubject && (
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden relative flex flex-col max-h-[70vh]">
-                    <div className="px-6 py-3 border-b border-gray-100 bg-gray-50/50 flex flex-col md:flex-row justify-between items-center gap-4 shrink-0">
-                        <div className="flex items-center gap-2">
-                            <span className="text-[15px] font-bold text-gray-700">Chi tiết lịch sử:</span>
-                            <span className="bg-red-100 text-red-700 px-3 py-1 rounded-full text-[13px] font-bold">{activeSubject.name}</span>
-                        </div>
-                        <div className="text-[13px] text-gray-500">
-                            Số dư ban đầu: <span className="font-bold text-gray-700">{formatCurrency(activeSubject.initial_debt)}</span>
-                        </div>
-                    </div>
-
-                    <div className="overflow-auto custom-scrollbar flex-1 relative">
-                        <table className="w-full text-left border-separate border-spacing-0 min-w-[1440px]">
-                            <thead className="sticky top-0 z-10">
-                                <tr className="bg-gray-100 shadow-[inset_0_-1px_0_rgba(0,0,0,0.1)]">
-                                    <th className="py-3 px-4 text-[13px] font-bold text-gray-600 border-b border-r border-gray-200 w-44">Thời gian</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-gray-600 border-b border-r border-gray-200 w-52">Loại giao dịch</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-gray-600 border-b border-r border-gray-200">Diễn giải</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-orange-700 border-b border-r border-gray-200 w-36 text-right">Vay Tiền</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-amber-700 border-b border-r border-gray-200 w-40 text-right">Nợ Tiền Hàng</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-blue-700 border-b border-r border-gray-200 w-36 text-right">Trả Gốc</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-green-700 border-b border-r border-gray-200 w-36 text-right">Trả Lãi</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-teal-700 border-b border-r border-gray-200 w-40 text-right">Cọc / Hoàn cọc</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-gray-800 border-b w-40 text-right bg-gray-200/50">Dư Nợ Còn Lại</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-teal-700 border-b w-40 text-right bg-teal-50/50">Cọc Còn Lại</th>
-                                    <th className="py-3 px-2 text-[13px] font-bold text-gray-600 border-b w-24 text-center">Sửa/Xóa</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-100">
-                                {/* Input Row (Always at Top of list content) */}
-                                <tr className="bg-yellow-50/40 sticky top-[42px] z-[5] shadow-sm">
-                                    <td className="p-1 px-2 border-r border-gray-200">
-                                        <input
-                                            type="datetime-local"
-                                            className="w-full bg-transparent border-0 focus:ring-0 text-[13px] p-2"
-                                            value={newTx.transaction_date}
-                                            onChange={e => setNewTx({...newTx, transaction_date: e.target.value})}
-                                        />
-                                    </td>
-                                    <td className="p-1 px-2 border-r border-gray-200 flex flex-col gap-0.5">
-                                        <select
-                                            className="w-full bg-transparent border-0 focus:ring-0 text-[13px] font-bold p-1 pr-4"
-                                            value={newTx.type}
-                                            onChange={e => {
-                                                const type = e.target.value;
-                                                setNewTx({
-                                                    ...newTx,
-                                                    type,
-                                                    fin_account_id: [GOODS_DEBT_TYPE, DEPOSIT_OPENING_TYPE].includes(type) ? '' : newTx.fin_account_id,
-                                                    debt_subject_id: type === GOODS_DEBT_TYPE ? newTx.debt_subject_id : '',
-                                                    new_subject_name: type === GOODS_DEBT_TYPE ? newTx.new_subject_name : ''
-                                                });
-                                            }}
-                                        >
-                                            <option value="borrow">Vay tiền vào quỹ (+)</option>
-                                            <option value={GOODS_DEBT_TYPE}>Lấy hàng / nợ tiền hàng (+)</option>
-                                            <option value="pay_principal">Trả nợ gốc (-)</option>
-                                            <option value="pay_interest">Trả tiền lãi (0)</option>
-                                            <option value={DEPOSIT_OPENING_TYPE}>Cọc đã đưa trước đây (không vào quỹ)</option>
-                                            <option value={DEPOSIT_PAID_TYPE}>Cọc thêm cho xưởng (chi quỹ)</option>
-                                            <option value={DEPOSIT_REFUND_TYPE}>Xưởng hoàn cọc (thu quỹ)</option>
-                                        </select>
-                                        {newTx.type === GOODS_DEBT_TYPE ? (
-                                            <>
-                                                <select
-                                                    className={`w-full bg-transparent border-b border-dashed focus:ring-0 text-[11px] p-0 pr-4 italic font-medium ${!newTx.debt_subject_id ? 'border-red-300 text-red-400' : 'border-amber-300 text-amber-700'}`}
-                                                    value={newTx.debt_subject_id}
-                                                    onChange={e => setNewTx({
-                                                        ...newTx,
-                                                        debt_subject_id: e.target.value,
-                                                        new_subject_name: e.target.value === NEW_GOODS_DEBT_SUBJECT_VALUE ? newTx.new_subject_name : ''
-                                                    })}
-                                                >
-                                                    <option value="">-- CHỌN XƯỞNG / CHỦ NỢ --</option>
-                                                    {subjects.map(sub => <option key={sub.id} value={sub.id}>{sub.name}</option>)}
-                                                    <option value={NEW_GOODS_DEBT_SUBJECT_VALUE}>+ Thêm xưởng mới</option>
-                                                </select>
-                                                {newTx.debt_subject_id === NEW_GOODS_DEBT_SUBJECT_VALUE ? (
-                                                    <input
-                                                        type="text"
-                                                        className="w-full bg-transparent border-b border-dashed border-amber-300 focus:ring-0 text-[11px] p-0 italic font-medium text-amber-700"
-                                                        placeholder="Tên xưởng / chủ nợ mới..."
-                                                        value={newTx.new_subject_name}
-                                                        onChange={e => setNewTx({...newTx, new_subject_name: e.target.value})}
-                                                    />
-                                                ) : (
-                                                    <div className="w-full border-b border-dashed border-amber-300 text-[11px] p-0 italic font-medium text-amber-700">
-                                                        Không vào tiền mặt/ngân hàng
-                                                    </div>
-                                                )}
-                                            </>
-                                        ) : newTx.type === DEPOSIT_OPENING_TYPE ? (
-                                            <div className="w-full border-b border-dashed border-teal-300 text-[11px] p-0 italic font-medium text-teal-700">Không ghi lại khoản chi đã có trong quỹ</div>
-                                        ) : (
-                                            <select
-                                                className={`w-full bg-transparent border-b border-dashed focus:ring-0 text-[11px] p-0 pr-4 italic font-medium ${!newTx.fin_account_id ? 'border-red-300 text-red-400' : 'border-gray-200 text-gray-500'}`}
-                                                value={newTx.fin_account_id}
-                                                onChange={e => setNewTx({...newTx, fin_account_id: e.target.value})}
-                                            >
-                                                <option value="">-- BẮT BUỘC CHỌN TÀI KHOẢN --</option>
-                                                {fundAccounts.map(acc => <option key={acc.id} value={acc.id}>Thu/Chi vào: {acc.name}</option>)}
-                                            </select>
-                                        )}
-                                    </td>
-                                    <td className="p-1 px-2 border-r border-gray-200">
-                                        <input
-                                            type="text"
-                                            placeholder="Ghi chú nội dung (Enter để lưu)..."
-                                            className="w-full bg-transparent border-0 focus:ring-0 text-[13px] p-2 placeholder:font-normal placeholder:italic"
-                                            value={newTx.note}
-                                            onChange={e => setNewTx({...newTx, note: e.target.value})}
-                                            onKeyDown={e => e.key === 'Enter' && handleSaveTransaction()}
-                                        />
-                                    </td>
-                                    <td className="p-1 px-2 border-r border-gray-200 bg-orange-50/30">
-                                        {newTx.type === 'borrow' && (
-                                            <input
-                                                type="text"
-                                                className="w-full bg-transparent border-0 focus:ring-0 text-[14px] font-bold text-right p-2 text-orange-700"
-                                                placeholder="SỐ TIỀN..."
-                                                value={newTx.amount ? newTx.amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") : ''}
-                                                onChange={e => setNewTx({...newTx, amount: e.target.value.replace(/\D/g, '')})}
-                                                onKeyDown={e => e.key === 'Enter' && handleSaveTransaction()}
-                                            />
-                                        )}
-                                    </td>
-                                    <td className="p-1 px-2 border-r border-gray-200 bg-amber-50/40">
-                                        {newTx.type === GOODS_DEBT_TYPE && (
-                                            <input
-                                                type="text"
-                                                className="w-full bg-transparent border-0 focus:ring-0 text-[14px] font-bold text-right p-2 text-amber-700"
-                                                placeholder="SỐ TIỀN..."
-                                                value={newTx.amount ? newTx.amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") : ''}
-                                                onChange={e => setNewTx({...newTx, amount: e.target.value.replace(/\D/g, '')})}
-                                                onKeyDown={e => e.key === 'Enter' && handleSaveTransaction()}
-                                            />
-                                        )}
-                                    </td>
-                                    <td className="p-1 px-2 border-r border-gray-200 bg-blue-50/30">
-                                        {newTx.type === 'pay_principal' && (
-                                            <input
-                                                type="text"
-                                                className="w-full bg-transparent border-0 focus:ring-0 text-[14px] font-bold text-right p-2 text-blue-700"
-                                                placeholder="SỐ TIỀN..."
-                                                value={newTx.amount ? newTx.amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") : ''}
-                                                onChange={e => setNewTx({...newTx, amount: e.target.value.replace(/\D/g, '')})}
-                                                onKeyDown={e => e.key === 'Enter' && handleSaveTransaction()}
-                                            />
-                                        )}
-                                    </td>
-                                    <td className="p-1 px-2 border-r border-gray-200 bg-green-50/30">
-                                        {newTx.type === 'pay_interest' && (
-                                            <input
-                                                type="text"
-                                                className="w-full bg-transparent border-0 focus:ring-0 text-[14px] font-bold text-right p-2 text-green-700"
-                                                placeholder="SỐ TIỀN..."
-                                                value={newTx.amount ? newTx.amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") : ''}
-                                                onChange={e => setNewTx({...newTx, amount: e.target.value.replace(/\D/g, '')})}
-                                                onKeyDown={e => e.key === 'Enter' && handleSaveTransaction()}
-                                            />
-                                        )}
-                                    </td>
-                                    <td className="p-1 px-2 border-r border-gray-200 bg-teal-50/30">
-                                        {[DEPOSIT_OPENING_TYPE, DEPOSIT_PAID_TYPE, DEPOSIT_REFUND_TYPE].includes(newTx.type) && (
-                                            <input
-                                                type="text"
-                                                className="w-full bg-transparent border-0 focus:ring-0 text-[14px] font-bold text-right p-2 text-teal-700"
-                                                placeholder="SỐ TIỀN..."
-                                                value={newTx.amount ? newTx.amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") : ''}
-                                                onChange={e => setNewTx({...newTx, amount: e.target.value.replace(/\D/g, '')})}
-                                                onKeyDown={e => e.key === 'Enter' && handleSaveTransaction()}
-                                            />
-                                        )}
-                                    </td>
-                                    <td className="p-1 px-4 text-right bg-gray-100/30 text-[12px] text-gray-400 italic font-medium">Auto...</td>
-                                    <td className="p-1 px-4 text-right bg-teal-50/30 text-[12px] text-gray-400 italic font-medium">Auto...</td>
-                                    <td className="p-1 text-center bg-gray-100/20">
-                                        <div className="flex items-center justify-center gap-1">
-                                            {isEditingTransaction && (
-                                                <button
-                                                    onClick={resetTransactionForm}
-                                                    className="size-8 rounded-lg bg-white text-gray-500 border border-gray-200 flex items-center justify-center hover:bg-gray-50 hover:text-gray-800 transition-all shadow-sm"
-                                                    title="Hủy sửa"
-                                                >
-                                                    <span className="material-symbols-outlined text-[18px]">close</span>
-                                                </button>
-                                            )}
-                                            <button
-                                                onClick={handleSaveTransaction}
-                                                disabled={!canSaveTransaction}
-                                                className={`size-8 rounded-lg text-white flex items-center justify-center disabled:opacity-30 transition-all shadow-sm ${isEditingTransaction ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-600 hover:bg-red-700'}`}
-                                                title={isEditingTransaction ? 'Cập nhật giao dịch' : 'Thêm giao dịch'}
-                                            >
-                                                {saving ? <div className="animate-spin size-4 border-2 border-white border-t-transparent rounded-full"></div> : <span className="material-symbols-outlined text-[18px]">{isEditingTransaction ? 'save' : 'add'}</span>}
-                                            </button>
-                                        </div>
-                                    </td>
-                                </tr>
-
-                                {transactions.length === 0 ? (
-                                    <tr><td colSpan="11" className="py-20 text-center text-gray-400 text-[13px] tracking-wide italic leading-relaxed">Chưa có giao dịch nào với {activeSubject.name}.<br/>Vui lòng nhập khoản vay, tiền cọc hoặc lấy hàng ở phía trên.</td></tr>
-                                ) : (
-                                    transactions.map(tx => (
-                                        <tr key={tx.id} className="hover:bg-gray-50 transition-colors group">
-                                            <td className="py-3 px-4 text-[13px] text-gray-500 border-r border-gray-50">{formatDateString(tx.transaction_date)}</td>
-                                            <td className="py-3 px-4 text-[13px] border-r border-gray-50">
-                                                {tx.type === 'borrow' && !isGoodsDebtTransaction(tx) && tx.entry_type !== DEPOSIT_REFUND_TYPE && <span className="text-orange-600 font-bold bg-orange-50 px-2 py-0.5 rounded-[4px] border border-orange-100 uppercase text-[10px] tracking-wider">Vay tiền</span>}
-                                                {isGoodsDebtTransaction(tx) && <span className="text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded-[4px] border border-amber-100 uppercase text-[10px] tracking-wider">Lấy hàng</span>}
-                                                {tx.type === 'pay_principal' && !tx.entry_type && <span className="text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded-[4px] border border-blue-100 uppercase text-[10px] tracking-wider">Trả nợ gốc</span>}
-                                                {tx.type === 'pay_interest' && <span className="text-green-600 font-bold bg-green-50 px-2 py-0.5 rounded-[4px] border border-green-100 uppercase text-[10px] tracking-wider">Trả tiền lãi</span>}
-                                                {tx.entry_type === DEPOSIT_OPENING_TYPE && <span className="text-teal-700 font-bold bg-teal-50 px-2 py-0.5 rounded-[4px] border border-teal-100 uppercase text-[10px] tracking-wider">Cọc đã đưa trước đây</span>}
-                                                {tx.entry_type === DEPOSIT_PAID_TYPE && <span className="text-teal-700 font-bold bg-teal-50 px-2 py-0.5 rounded-[4px] border border-teal-100 uppercase text-[10px] tracking-wider">Cọc thêm</span>}
-                                                {tx.entry_type === DEPOSIT_REFUND_TYPE && <span className="text-teal-700 font-bold bg-teal-50 px-2 py-0.5 rounded-[4px] border border-teal-100 uppercase text-[10px] tracking-wider">Xưởng hoàn cọc</span>}
-                                                {tx.fin_transaction_id && <div className="text-[10px] text-gray-400 flex items-center gap-1 mt-1 font-medium"><span className="material-symbols-outlined text-[12px]">sync_alt</span> Đã tạo phiếu quỹ</div>}
-                                                {(isGoodsDebtTransaction(tx) || tx.entry_type === DEPOSIT_OPENING_TYPE) && <div className="text-[10px] text-amber-600 flex items-center gap-1 mt-1 font-medium"><span className="material-symbols-outlined text-[12px]">block</span> Không vào quỹ</div>}
-                                            </td>
-                                            <td className="py-3 px-4 text-[13px] text-gray-700 font-medium border-r border-gray-50">{tx.note}</td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right border-r border-gray-50 text-orange-600">
-                                                {tx.type === 'borrow' && !isGoodsDebtTransaction(tx) && tx.entry_type !== DEPOSIT_REFUND_TYPE ? formatCurrency(tx.amount) : '-'}
-                                            </td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right border-r border-gray-50 text-amber-700">
-                                                {isGoodsDebtTransaction(tx) ? <>{formatCurrency(tx.amount)}{Number(tx.deposit_applied) > 0 && <div className="text-[10px] text-teal-700 font-medium">Trừ cọc {formatCurrency(tx.deposit_applied)}</div>}</> : '-'}
-                                            </td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right border-r border-gray-50 text-blue-600">
-                                                {tx.type === 'pay_principal' && !tx.entry_type ? formatCurrency(tx.amount) : '-'}
-                                            </td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right border-r border-gray-50 text-green-600">
-                                                {tx.type === 'pay_interest' ? formatCurrency(tx.amount) : '-'}
-                                            </td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right border-r border-gray-50 text-teal-700">
-                                                {[DEPOSIT_OPENING_TYPE, DEPOSIT_PAID_TYPE, DEPOSIT_REFUND_TYPE].includes(tx.entry_type) ? `${tx.entry_type === DEPOSIT_REFUND_TYPE ? '-' : '+'}${formatCurrency(tx.amount)}` : '-'}
-                                            </td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right bg-gray-50/40 text-gray-900 font-numeric">
-                                                {formatCurrency(tx.remaining_debt)}
-                                            </td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right bg-teal-50/40 text-teal-700 font-numeric">{formatCurrency(tx.deposit_balance)}</td>
-                                            <td className="py-3 px-1 text-center">
-                                                <div className="flex items-center justify-center gap-1 opacity-70 group-hover:opacity-100 transition-all">
-                                                    <button
-                                                        onClick={() => handleEditTransaction(tx)}
-                                                        className="size-7 flex items-center justify-center rounded-full text-gray-300 hover:text-blue-500 hover:bg-blue-50 transition-all"
-                                                        title="Sửa giao dịch"
-                                                    >
-                                                        <span className="material-symbols-outlined text-[18px]">edit</span>
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleDeleteTransaction(tx.id)}
-                                                        className="size-7 flex items-center justify-center rounded-full text-gray-300 hover:text-red-500 hover:bg-red-50 transition-all"
-                                                        title="Xóa giao dịch"
-                                                    >
-                                                        <span className="material-symbols-outlined text-[18px]">delete</span>
-                                                    </button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    ))
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
+                <div id="advanced-transaction-form" className="bg-white rounded-xl shadow-sm border border-gray-200 mb-5">
+                    <button type="button" onClick={() => setAdvancedOpen(!advancedOpen)} className="w-full px-5 py-3 text-left text-[13px] font-semibold text-gray-600 flex justify-between items-center">
+                        {newTx.id ? 'Sửa giao dịch vay/trả khác' : 'Giao dịch vay/trả khác'}
+                        <span className="material-symbols-outlined text-[18px]">{advancedOpen ? 'expand_less' : 'expand_more'}</span>
+                    </button>
+                    {advancedOpen && (
+                        <form onSubmit={e => { e.preventDefault(); handleSaveTransaction(); }} className="border-t border-gray-100 p-5">
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                                <label className="text-[12px] font-semibold text-gray-600">Loại giao dịch
+                                    <select className="block w-full mt-1 rounded-lg border-gray-200 text-[13px]" value={newTx.type} onChange={e => setNewTx({ ...newTx, type: e.target.value, amount: '', fin_account_id: '' })}>
+                                        <option value="borrow">Vay tiền</option>
+                                        <option value="pay_principal">Trả nợ gốc</option>
+                                        <option value="pay_interest">Trả tiền lãi</option>
+                                        <option value={DEPOSIT_REFUND_TYPE}>Xưởng hoàn cọc</option>
+                                        <option value={DEPOSIT_OPENING_TYPE}>Cọc cũ chưa ghi sổ</option>
+                                        <option value={DEPOSIT_PAID_TYPE}>Đã cọc cho xưởng</option>
+                                        <option value={GOODS_DEBT_TYPE}>Đã lấy hàng</option>
+                                    </select>
+                                </label>
+                                <label className="text-[12px] font-semibold text-gray-600">Số tiền
+                                    <input className="block w-full mt-1 rounded-lg border-gray-200 text-[13px]" inputMode="numeric" placeholder="Nhập số tiền" value={newTx.amount ? String(newTx.amount).replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ''} onChange={e => setNewTx({ ...newTx, amount: e.target.value.replace(/\D/g, '') })} />
+                                </label>
+                                <label className="text-[12px] font-semibold text-gray-600">Ngày
+                                    <input type="datetime-local" className="block w-full mt-1 rounded-lg border-gray-200 text-[13px]" value={newTx.transaction_date} onChange={e => setNewTx({ ...newTx, transaction_date: e.target.value })} />
+                                </label>
+                                {!isCashlessForm && <label className="text-[12px] font-semibold text-gray-600">Tài khoản quỹ
+                                    <select className="block w-full mt-1 rounded-lg border-gray-200 text-[13px]" value={newTx.fin_account_id} onChange={e => setNewTx({ ...newTx, fin_account_id: e.target.value })}>
+                                        <option value="">Chọn tài khoản</option>
+                                        {fundAccounts.map(acc => <option key={acc.id} value={acc.id}>{acc.name}</option>)}
+                                    </select>
+                                </label>}
+                                {isGoodsDebtForm && <label className="text-[12px] font-semibold text-gray-600">Xưởng
+                                    <select className="block w-full mt-1 rounded-lg border-gray-200 text-[13px]" value={newTx.debt_subject_id} onChange={e => setNewTx({ ...newTx, debt_subject_id: e.target.value })}>
+                                        <option value="">Chọn xưởng</option>
+                                        {subjects.map(sub => <option key={sub.id} value={sub.id}>{sub.name}</option>)}
+                                    </select>
+                                </label>}
+                                <label className="text-[12px] font-semibold text-gray-600">Ghi chú (nếu cần)
+                                    <input className="block w-full mt-1 rounded-lg border-gray-200 text-[13px]" value={newTx.note} onChange={e => setNewTx({ ...newTx, note: e.target.value })} />
+                                </label>
+                            </div>
+                            <div className="flex gap-2 mt-4">
+                                <button type="submit" disabled={!canSaveTransaction} className="bg-red-600 text-white rounded-lg px-5 py-2 text-[13px] font-bold disabled:opacity-40">{newTx.id ? 'Lưu sửa' : 'Lưu giao dịch'}</button>
+                                {newTx.id && <button type="button" onClick={resetTransactionForm} className="border border-gray-200 rounded-lg px-4 py-2 text-[13px] font-semibold">Hủy sửa</button>}
+                            </div>
+                        </form>
+                    )}
                 </div>
             )}
 
@@ -791,7 +679,7 @@ export default function DebtManagement() {
                                     <h2 className="text-[24px] font-black text-orange-700 tracking-tight">{formatCurrency(summary.total_monthly_interest)}</h2>
                                 </div>
                                 <div className="bg-teal-50 p-5 rounded-2xl border border-teal-100 text-center">
-                                    <p className="text-[11px] font-bold text-teal-600/70 uppercase tracking-widest mb-1.5">Tiền đang cọc tại xưởng</p>
+                                    <p className="text-[11px] font-bold text-teal-600/70 uppercase tracking-widest mb-1.5">Tổng xưởng còn nợ tôi</p>
                                     <h2 className="text-[24px] font-black text-teal-700 tracking-tight">{formatCurrency(summary.total_deposit)}</h2>
                                 </div>
                             </div>
@@ -802,7 +690,7 @@ export default function DebtManagement() {
                                         <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100">Chủ nợ</th>
                                         <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Lãi suất</th>
                                         <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Dư nợ hiện tại</th>
-                                        <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Cọc tại xưởng</th>
+                                        <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Xưởng còn nợ tôi</th>
                                         <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Lãi cần trả hàng tháng</th>
                                     </tr>
                                 </thead>

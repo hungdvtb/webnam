@@ -14,6 +14,7 @@ class DebtTransaction extends Model
         'debt_subject_id',
         'transaction_date',
         'type',
+        'entry_type',
         'amount',
         'note',
         'fin_account_id',

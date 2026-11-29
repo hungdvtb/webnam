@@ -685,6 +685,15 @@ class FundController extends Controller
                 'meta' => [],
             ],
             [
+                'key' => 'workshop_deposit',
+                'type' => 'plus',
+                'source' => 'auto',
+                'label' => 'Tien coc tai xuong',
+                'amount' => $debtTotals['deposit'],
+                'note' => 'Tien da coc cho xuong con duoc tru vao cac lan lay hang sau.',
+                'meta' => $debtTotals,
+            ],
+            [
                 'key' => 'debt_payable',
                 'type' => 'minus',
                 'source' => 'auto',
@@ -699,7 +708,8 @@ class FundController extends Controller
             $fundTotals['total']
             + $inventoryTotals['value']
             + $settings['delivered_unpaid_amount']
-            + $pendingOrderTotals['net_amount'],
+            + $pendingOrderTotals['net_amount']
+            + $debtTotals['deposit'],
             2
         );
         $deductions = round($settings['other_deductions_amount'] + $debtTotals['payable'], 2);
@@ -716,11 +726,12 @@ class FundController extends Controller
                 'pending_orders_net_amount' => $pendingOrderTotals['net_amount'],
                 'other_deductions_amount' => $settings['other_deductions_amount'],
                 'debt_payable' => $debtTotals['payable'],
+                'workshop_deposit' => $debtTotals['deposit'],
             ],
             'settings' => $settings,
             'rows' => $rows,
             'pending_orders' => $pendingOrderTotals,
-            'formula' => 'Tien trong so + Ton kho + VTP da giao chua tra + Don moi/dang giao du kien - Chi khac - No phai tra',
+            'formula' => 'Tien trong so + Ton kho + VTP da giao chua tra + Don moi/dang giao du kien + Tien coc tai xuong - Chi khac - No phai tra',
         ];
     }
 
@@ -1030,7 +1041,7 @@ class FundController extends Controller
     private function debtAssetTotals(int $accountId): array
     {
         if (!Schema::hasTable('debt_subjects')) {
-            return ['payable' => 0, 'subject_count' => 0];
+            return ['payable' => 0, 'deposit' => 0, 'subject_count' => 0];
         }
 
         $subjects = DebtSubject::query()
@@ -1038,15 +1049,19 @@ class FundController extends Controller
             ->with(['transactions:id,debt_subject_id,type,amount'])
             ->get(['id', 'initial_debt']);
 
-        $payable = $subjects->sum(function (DebtSubject $subject) {
+        $balances = $subjects->map(function (DebtSubject $subject) {
             $borrowSum = $subject->transactions->where('type', 'borrow')->sum('amount');
             $payPrincipalSum = $subject->transactions->where('type', 'pay_principal')->sum('amount');
 
             return (float) ($subject->initial_debt ?? 0) + (float) $borrowSum - (float) $payPrincipalSum;
         });
 
+        $payable = $balances->sum(fn ($balance) => max(0, $balance));
+        $deposit = $balances->sum(fn ($balance) => max(0, -$balance));
+
         return [
-            'payable' => round(max(0, (float) $payable), 2),
+            'payable' => round((float) $payable, 2),
+            'deposit' => round((float) $deposit, 2),
             'subject_count' => $subjects->count(),
         ];
     }

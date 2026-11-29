@@ -25,7 +25,9 @@ class DebtController extends Controller
         $data = $subjects->map(function ($subject) {
             $borrowSum = $subject->transactions->where('type', 'borrow')->sum('amount');
             $payPrincipalSum = $subject->transactions->where('type', 'pay_principal')->sum('amount');
-            $remainingDebt = $subject->initial_debt + $borrowSum - $payPrincipalSum;
+            $balance = (float) $subject->initial_debt + $borrowSum - $payPrincipalSum;
+            $remainingDebt = max(0, $balance);
+            $depositBalance = max(0, -$balance);
             $monthlyInterest = $remainingDebt * ($subject->interest_rate_percent / 100);
             $totalInterestPaid = $subject->transactions->where('type', 'pay_interest')->sum('amount');
 
@@ -35,6 +37,7 @@ class DebtController extends Controller
                 'interest_rate_percent' => (float) $subject->interest_rate_percent,
                 'initial_debt' => (float) $subject->initial_debt,
                 'remaining_debt' => $remainingDebt,
+                'deposit_balance' => $depositBalance,
                 'monthly_interest' => $monthlyInterest,
                 'total_interest_paid' => $totalInterestPaid,
             ];
@@ -45,6 +48,7 @@ class DebtController extends Controller
             'data' => $data,
             'summary' => [
                 'total_debt' => $data->sum('remaining_debt'),
+                'total_deposit' => $data->sum('deposit_balance'),
                 'total_monthly_interest' => $data->sum('monthly_interest'),
             ],
         ]);
@@ -103,23 +107,31 @@ class DebtController extends Controller
 
         $runningBalance = $subject->initial_debt;
         $data = $transactions->map(function ($transaction) use (&$runningBalance) {
+            $previousDeposit = max(0, -$runningBalance);
             if ($transaction->type === 'borrow') {
                 $runningBalance += $transaction->amount;
             } elseif ($transaction->type === 'pay_principal') {
                 $runningBalance -= $transaction->amount;
             }
 
+            $isGoodsReceived = $transaction->entry_type === 'goods_received'
+                || ($transaction->entry_type === null && $transaction->type === 'borrow' && !$transaction->fin_transaction_id);
+
             return [
                 'id' => $transaction->id,
                 'debt_subject_id' => $transaction->debt_subject_id,
                 'transaction_date' => $transaction->transaction_date,
                 'type' => $transaction->type,
+                'entry_type' => $transaction->entry_type,
                 'amount' => (float) $transaction->amount,
                 'note' => $transaction->note,
                 'fin_account_id' => $transaction->fin_account_id,
                 'fin_transaction_id' => $transaction->fin_transaction_id,
-                'is_goods_debt' => $transaction->type === 'borrow' && !$transaction->fin_transaction_id,
+                'is_goods_debt' => $isGoodsReceived,
                 'running_balance' => $runningBalance,
+                'remaining_debt' => max(0, $runningBalance),
+                'deposit_balance' => max(0, -$runningBalance),
+                'deposit_applied' => $isGoodsReceived ? min($previousDeposit, (float) $transaction->amount) : 0,
             ];
         });
 
@@ -129,7 +141,17 @@ class DebtController extends Controller
     public function saveTransaction(Request $request)
     {
         $accountId = $this->accountId($request);
-        $skipFinanceTransaction = $request->boolean('skip_finance_transaction');
+        $entryType = $request->input('entry_type');
+        $entryTypes = [
+            'goods_received' => ['type' => 'borrow', 'skip_finance' => true],
+            'deposit_opening' => ['type' => 'pay_principal', 'skip_finance' => true],
+            'deposit_paid' => ['type' => 'pay_principal', 'skip_finance' => false],
+            'deposit_refund' => ['type' => 'borrow', 'skip_finance' => false],
+        ];
+        $entryConfig = is_string($entryType) ? ($entryTypes[$entryType] ?? null) : null;
+        $skipFinanceTransaction = $entryConfig
+            ? $entryConfig['skip_finance']
+            : $request->boolean('skip_finance_transaction');
 
         $request->validate([
             'id' => 'nullable|integer',
@@ -140,7 +162,8 @@ class DebtController extends Controller
             ],
             'transaction_date' => 'required|date',
             'type' => 'required|in:borrow,pay_principal,pay_interest',
-            'amount' => 'required|numeric',
+            'entry_type' => 'nullable|in:goods_received,deposit_opening,deposit_paid,deposit_refund',
+            'amount' => 'required|numeric|gt:0',
             'note' => 'nullable|string',
             'skip_finance_transaction' => 'nullable|boolean',
             'fin_account_id' => [
@@ -150,11 +173,31 @@ class DebtController extends Controller
             ],
         ]);
 
-        if ($skipFinanceTransaction && $request->type !== 'borrow') {
+        if ($entryType && $request->type !== $entryTypes[$entryType]['type']) {
+            return response()->json(['status' => 'error', 'message' => 'Loại giao dịch không khớp với nghiệp vụ cọc/xưởng.'], 422);
+        }
+
+        if (!$entryType && $skipFinanceTransaction && $request->type !== 'borrow') {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Chỉ có thể bỏ qua dòng tiền với giao dịch nợ tiền hàng.',
             ], 422);
+        }
+
+        if ($entryType === 'deposit_refund') {
+            $subject = DebtSubject::query()->where('account_id', $accountId)->findOrFail($request->debt_subject_id);
+            $priorTransactions = DebtTransaction::query()
+                ->where('account_id', $accountId)
+                ->where('debt_subject_id', $subject->id)
+                ->where('transaction_date', '<=', $request->transaction_date)
+                ->when($request->id, fn ($query) => $query->where('id', '!=', $request->id))
+                ->get();
+            $balance = (float) $subject->initial_debt
+                + (float) $priorTransactions->where('type', 'borrow')->sum('amount')
+                - (float) $priorTransactions->where('type', 'pay_principal')->sum('amount');
+            if ((float) $request->amount > max(0, -$balance)) {
+                return response()->json(['status' => 'error', 'message' => 'Số tiền hoàn vượt quá tiền cọc còn lại tại ngày giao dịch.'], 422);
+            }
         }
 
         try {
@@ -162,6 +205,7 @@ class DebtController extends Controller
 
             $data = [
                 ...$request->only(['debt_subject_id', 'transaction_date', 'type', 'amount', 'note']),
+                'entry_type' => $entryType,
                 'fin_account_id' => $skipFinanceTransaction ? null : $request->fin_account_id,
                 'account_id' => $accountId,
             ];
@@ -205,6 +249,13 @@ class DebtController extends Controller
                     $catName = 'Vay Nợ';
                     $catColor = '#ff5722';
                 }
+                if ($entryType === 'deposit_paid') {
+                    $catName = 'Cọc tiền cho xưởng';
+                    $catColor = '#0d9488';
+                } elseif ($entryType === 'deposit_refund') {
+                    $catName = 'Xưởng hoàn tiền cọc';
+                    $catColor = '#0d9488';
+                }
 
                 $category = FinCategory::firstOrCreate(
                     ['account_id' => $accountId, 'name' => $catName, 'type' => $typeStr],
@@ -227,6 +278,11 @@ class DebtController extends Controller
                 }
                 if ($request->type === 'pay_interest') {
                     $actionLabel = 'Trả lãi nợ';
+                }
+                if ($entryType === 'deposit_paid') {
+                    $actionLabel = 'Cọc tiền cho xưởng';
+                } elseif ($entryType === 'deposit_refund') {
+                    $actionLabel = 'Xưởng hoàn tiền cọc';
                 }
 
                 $description = "{$actionLabel}: {$subject->name}" . ($request->note ? " ({$request->note})" : '') . ' [Sổ nợ]';

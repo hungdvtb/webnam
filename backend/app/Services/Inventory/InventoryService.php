@@ -423,16 +423,52 @@ class InventoryService
         $createdItems = [];
         $touchedProductIds = [];
 
-        foreach ($normalizedItems as $item) {
+        // Lock sellable batches once per order. Reuse the same models for repeated products.
+        $itemSources = [];
+        $inventoryAccountIds = [];
+        $inventoryProductIds = [];
+        foreach ($normalizedItems as $index => $item) {
+            $product = $products->get((int) $item['product_id']);
+            $actualProductId = (int) ($item['actual_product_id'] ?? 0);
+            $inventoryProduct = $actualProductId > 0 ? $products->get($actualProductId) : $product;
+            $sourceAccounts = $this->resolveOrderItemSourceAccounts($order, $product, $inventoryProduct, $item);
+            $itemSources[$index] = $sourceAccounts;
+            $inventoryAccountIds[] = $sourceAccounts['inventory_source_account_id'];
+            $inventoryProductIds[] = (int) $inventoryProduct->id;
+        }
+
+        $availableBatches = InventoryBatch::query()
+            ->whereIn('account_id', array_values(array_unique($inventoryAccountIds)))
+            ->whereIn('product_id', array_values(array_unique($inventoryProductIds)))
+            ->where('remaining_quantity', '>', 0)
+            ->where(function ($query) {
+                $query->whereNull('source_type')
+                    ->orWhere('source_type', '!=', self::OVERSOLD_RESERVE_SOURCE);
+            })
+            ->orderBy('product_id')
+            ->orderBy('received_at')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->groupBy(fn (InventoryBatch $batch) => $batch->account_id . ':' . $batch->product_id);
+        $allocationRows = [];
+        $timestamp = now();
+
+        foreach ($normalizedItems as $index => $item) {
             $product = $products->get((int) $item['product_id']);
             $actualProductId = (int) ($item['actual_product_id'] ?? 0);
             $actualProduct = $actualProductId > 0 ? $products->get($actualProductId) : null;
             $inventoryProduct = $actualProduct ?: $product;
-            $sourceAccounts = $this->resolveOrderItemSourceAccounts($order, $product, $inventoryProduct, $item);
+            $sourceAccounts = $itemSources[$index];
             $inventoryAccountId = $sourceAccounts['inventory_source_account_id'];
             $quantity = InventoryQuantity::normalize($item['quantity']);
             $sellingPrice = round((float) ($item['price'] ?? $product->price ?? 0), 2);
-            $allocation = $this->allocateOrderSellableBatches($inventoryAccountId, $inventoryProduct, $quantity);
+            $allocation = $this->allocateOrderSellableBatches(
+                $inventoryAccountId,
+                $inventoryProduct,
+                $quantity,
+                $availableBatches->get($inventoryAccountId . ':' . $inventoryProduct->id, collect())
+            );
             $avgUnitCost = $quantity > 0
                 ? ImportCostRounding::roundUnitCost($allocation['total_cost'] / $quantity)
                 : 0;
@@ -469,7 +505,7 @@ class InventoryService
             ]);
 
             foreach ($allocation['allocations'] as $row) {
-                InventoryBatchAllocation::create([
+                $allocationRows[] = [
                     'account_id' => $inventoryAccountId,
                     'inventory_batch_id' => $row['inventory_batch_id'],
                     'product_id' => $inventoryProduct->id,
@@ -478,14 +514,19 @@ class InventoryService
                     'quantity' => $row['quantity'],
                     'unit_cost' => $row['unit_cost'],
                     'total_cost' => $row['total_cost'],
-                    'allocated_at' => now(),
-                ]);
+                    'allocated_at' => $timestamp,
+                    'created_at' => $timestamp,
+                    'updated_at' => $timestamp,
+                ];
             }
 
             $createdItems[] = $orderItem;
             $touchedProductIds[] = $inventoryProduct->id;
         }
 
+        foreach (array_chunk($allocationRows, 500) as $chunk) {
+            InventoryBatchAllocation::query()->insert($chunk);
+        }
         $this->refreshProducts($touchedProductIds);
 
         return [
@@ -2674,10 +2715,10 @@ class InventoryService
         ];
     }
 
-    private function allocateOrderSellableBatches(int $accountId, Product $product, int|float $requestedQty): array
+    private function allocateOrderSellableBatches(int $accountId, Product $product, int|float $requestedQty, ?Collection $prefetchedBatches = null): array
     {
         $requestedQty = InventoryQuantity::normalize($requestedQty);
-        $batches = InventoryBatch::query()
+        $batches = $prefetchedBatches ?? InventoryBatch::query()
             ->where('account_id', $accountId)
             ->where('product_id', $product->id)
             ->where('remaining_quantity', '>', 0)

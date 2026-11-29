@@ -2508,6 +2508,58 @@ class OrderController extends Controller
             ->all();
     }
 
+    private function unchangedOfficialOrderItemSummary(Order $order, array $rawItems): ?array
+    {
+        $submittedItems = $this->normalizeOrderedOrderItems($rawItems);
+        $storedItems = $order->items()
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        if ($submittedItems->count() !== $storedItems->count()) {
+            return null;
+        }
+
+        foreach ($submittedItems as $index => $submitted) {
+            $stored = $storedItems[$index];
+            if (
+                $this->submittedOrderItemId($submitted) !== (int) $stored->id
+                || (int) $submitted['product_id'] !== (int) $stored->product_id
+                || (int) ($submitted['actual_product_id'] ?? 0) !== (int) $stored->actual_product_id
+                || (int) ($submitted['product_group_id'] ?? 0) !== (int) $stored->product_group_id
+                || (int) $stored->sort_order !== $index + 1
+                || round(InventoryQuantity::normalize($submitted['quantity']), 3) !== round(InventoryQuantity::normalize($stored->quantity), 3)
+                || !isset($submitted['price'])
+                || round((float) $submitted['price'], 2) !== round((float) $stored->price, 2)
+                || (isset($submitted['cost_price'])
+                    && ImportCostRounding::roundUnitCost($submitted['cost_price']) !== ImportCostRounding::roundUnitCost($stored->cost_price))
+                || $this->normalizeOrderItemOptionsSignatureValue($submitted['options'] ?? [])
+                    !== $this->normalizeOrderItemOptionsSignatureValue($stored->options ?? [])
+            ) {
+                return null;
+            }
+
+            foreach ([
+                'name' => 'product_name_snapshot',
+                'sku' => 'product_sku_snapshot',
+                'actual_name' => 'actual_product_name_snapshot',
+                'actual_sku' => 'actual_product_sku_snapshot',
+                'product_source_account_id' => 'product_source_account_id',
+                'inventory_source_account_id' => 'inventory_source_account_id',
+            ] as $submittedKey => $storedKey) {
+                if (array_key_exists($submittedKey, $submitted)
+                    && (string) ($submitted[$submittedKey] ?? '') !== (string) ($stored->{$storedKey} ?? '')) {
+                    return null;
+                }
+            }
+        }
+
+        return [
+            'total_price' => round((float) $storedItems->sum(fn (OrderItem $item) => (float) $item->price * InventoryQuantity::normalize($item->quantity)), 2),
+            'cost_total' => round((float) $storedItems->sum('cost_total'), 2),
+        ];
+    }
+
     private function syncSubmittedManualItemsFromStoredOrder(Order $order, array $rawItems): ?array
     {
         $submittedItems = $this->normalizeOrderedOrderItems($rawItems);
@@ -6858,8 +6910,10 @@ class OrderController extends Controller
                 $order,
                 (array) $request->input('items', [])
             );
-            $manualItemSummary = !$this->shouldManageInventory($currentKind) && $currentKind === $requestedKind
-                ? $this->syncSubmittedManualItemsFromStoredOrder($order, $rawItems)
+            $manualItemSummary = $currentKind === $requestedKind
+                ? ($this->shouldManageInventory($currentKind)
+                    ? $this->unchangedOfficialOrderItemSummary($order, $rawItems)
+                    : $this->syncSubmittedManualItemsFromStoredOrder($order, $rawItems))
                 : null;
             if ($manualItemSummary !== null) {
                 $itemRevenue = $manualItemSummary['total_price'];

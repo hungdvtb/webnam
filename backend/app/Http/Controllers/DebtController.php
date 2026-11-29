@@ -13,6 +13,9 @@ use Illuminate\Validation\Rule;
 
 class DebtController extends Controller
 {
+    private const WORKSHOP_DEPOSITS = ['workshop_deposit', 'deposit_opening', 'deposit_paid'];
+    private const WORKSHOP_RETURNS = ['workshop_goods_return', 'deposit_refund'];
+
     public function getSubjects(Request $request)
     {
         $accountId = $this->accountId($request);
@@ -23,11 +26,12 @@ class DebtController extends Controller
             ->get();
 
         $data = $subjects->map(function ($subject) {
-            $borrowSum = $subject->transactions->where('type', 'borrow')->sum('amount');
-            $payPrincipalSum = $subject->transactions->where('type', 'pay_principal')->sum('amount');
-            $balance = (float) $subject->initial_debt + $borrowSum - $payPrincipalSum;
-            $remainingDebt = max(0, $balance);
-            $depositBalance = max(0, -$balance);
+            $ordinaryTransactions = $subject->transactions->reject(fn ($transaction) => $this->isWorkshopTransaction($transaction->entry_type));
+            $borrowSum = $ordinaryTransactions->where('type', 'borrow')->sum('amount');
+            $payPrincipalSum = $ordinaryTransactions->where('type', 'pay_principal')->sum('amount');
+            $remainingDebt = max(0, $subject->initial_debt + $borrowSum - $payPrincipalSum);
+            $workshopBalance = $subject->transactions->whereIn('entry_type', self::WORKSHOP_DEPOSITS)->sum('amount')
+                - $subject->transactions->whereIn('entry_type', self::WORKSHOP_RETURNS)->sum('amount');
             $monthlyInterest = $remainingDebt * ($subject->interest_rate_percent / 100);
             $totalInterestPaid = $subject->transactions->where('type', 'pay_interest')->sum('amount');
 
@@ -37,7 +41,7 @@ class DebtController extends Controller
                 'interest_rate_percent' => (float) $subject->interest_rate_percent,
                 'initial_debt' => (float) $subject->initial_debt,
                 'remaining_debt' => $remainingDebt,
-                'deposit_balance' => $depositBalance,
+                'workshop_balance' => max(0, (float) $workshopBalance),
                 'monthly_interest' => $monthlyInterest,
                 'total_interest_paid' => $totalInterestPaid,
             ];
@@ -48,7 +52,7 @@ class DebtController extends Controller
             'data' => $data,
             'summary' => [
                 'total_debt' => $data->sum('remaining_debt'),
-                'total_deposit' => $data->sum('deposit_balance'),
+                'total_workshop_balance' => $data->sum('workshop_balance'),
                 'total_monthly_interest' => $data->sum('monthly_interest'),
             ],
         ]);
@@ -106,16 +110,17 @@ class DebtController extends Controller
             ->get();
 
         $runningBalance = $subject->initial_debt;
-        $data = $transactions->map(function ($transaction) use (&$runningBalance) {
-            $previousDeposit = max(0, -$runningBalance);
-            if ($transaction->type === 'borrow') {
+        $workshopBalance = 0;
+        $data = $transactions->map(function ($transaction) use (&$runningBalance, &$workshopBalance) {
+            if (in_array($transaction->entry_type, self::WORKSHOP_DEPOSITS, true)) {
+                $workshopBalance += $transaction->amount;
+            } elseif (in_array($transaction->entry_type, self::WORKSHOP_RETURNS, true)) {
+                $workshopBalance -= $transaction->amount;
+            } elseif ($transaction->type === 'borrow') {
                 $runningBalance += $transaction->amount;
             } elseif ($transaction->type === 'pay_principal') {
                 $runningBalance -= $transaction->amount;
             }
-
-            $isGoodsReceived = $transaction->entry_type === 'goods_received'
-                || ($transaction->entry_type === null && $transaction->type === 'borrow' && !$transaction->fin_transaction_id);
 
             return [
                 'id' => $transaction->id,
@@ -127,11 +132,9 @@ class DebtController extends Controller
                 'note' => $transaction->note,
                 'fin_account_id' => $transaction->fin_account_id,
                 'fin_transaction_id' => $transaction->fin_transaction_id,
-                'is_goods_debt' => $isGoodsReceived,
+                'is_goods_debt' => !$this->isWorkshopTransaction($transaction->entry_type) && $transaction->type === 'borrow' && !$transaction->fin_transaction_id,
                 'running_balance' => $runningBalance,
-                'remaining_debt' => max(0, $runningBalance),
-                'deposit_balance' => max(0, -$runningBalance),
-                'deposit_applied' => $isGoodsReceived ? min($previousDeposit, (float) $transaction->amount) : 0,
+                'workshop_balance' => $workshopBalance,
             ];
         });
 
@@ -142,16 +145,16 @@ class DebtController extends Controller
     {
         $accountId = $this->accountId($request);
         $entryType = $request->input('entry_type');
-        $entryTypes = [
-            'goods_received' => ['type' => 'borrow', 'skip_finance' => true],
+        $entryConfigs = [
+            'workshop_deposit' => ['type' => 'pay_principal', 'skip_finance' => false],
+            'workshop_goods_return' => ['type' => 'borrow', 'skip_finance' => true],
             'deposit_opening' => ['type' => 'pay_principal', 'skip_finance' => true],
             'deposit_paid' => ['type' => 'pay_principal', 'skip_finance' => false],
             'deposit_refund' => ['type' => 'borrow', 'skip_finance' => false],
+            'goods_received' => ['type' => 'borrow', 'skip_finance' => true],
         ];
-        $entryConfig = is_string($entryType) ? ($entryTypes[$entryType] ?? null) : null;
-        $skipFinanceTransaction = $entryConfig
-            ? $entryConfig['skip_finance']
-            : $request->boolean('skip_finance_transaction');
+        $entryConfig = is_string($entryType) ? ($entryConfigs[$entryType] ?? null) : null;
+        $skipFinanceTransaction = $entryConfig ? $entryConfig['skip_finance'] : $request->boolean('skip_finance_transaction');
 
         $request->validate([
             'id' => 'nullable|integer',
@@ -162,7 +165,7 @@ class DebtController extends Controller
             ],
             'transaction_date' => 'required|date',
             'type' => 'required|in:borrow,pay_principal,pay_interest',
-            'entry_type' => 'nullable|in:goods_received,deposit_opening,deposit_paid,deposit_refund',
+            'entry_type' => 'nullable|in:workshop_deposit,workshop_goods_return,deposit_opening,deposit_paid,deposit_refund,goods_received',
             'amount' => 'required|numeric|gt:0',
             'note' => 'nullable|string',
             'skip_finance_transaction' => 'nullable|boolean',
@@ -173,8 +176,8 @@ class DebtController extends Controller
             ],
         ]);
 
-        if ($entryType && $request->type !== $entryTypes[$entryType]['type']) {
-            return response()->json(['status' => 'error', 'message' => 'Loại giao dịch không khớp với nghiệp vụ cọc/xưởng.'], 422);
+        if ($entryType && $request->type !== $entryConfig['type']) {
+            return response()->json(['status' => 'error', 'message' => 'Loại giao dịch không hợp lệ.'], 422);
         }
 
         if (!$entryType && $skipFinanceTransaction && $request->type !== 'borrow') {
@@ -182,22 +185,6 @@ class DebtController extends Controller
                 'status' => 'error',
                 'message' => 'Chỉ có thể bỏ qua dòng tiền với giao dịch nợ tiền hàng.',
             ], 422);
-        }
-
-        if ($entryType === 'deposit_refund') {
-            $subject = DebtSubject::query()->where('account_id', $accountId)->findOrFail($request->debt_subject_id);
-            $priorTransactions = DebtTransaction::query()
-                ->where('account_id', $accountId)
-                ->where('debt_subject_id', $subject->id)
-                ->where('transaction_date', '<=', $request->transaction_date)
-                ->when($request->id, fn ($query) => $query->where('id', '!=', $request->id))
-                ->get();
-            $balance = (float) $subject->initial_debt
-                + (float) $priorTransactions->where('type', 'borrow')->sum('amount')
-                - (float) $priorTransactions->where('type', 'pay_principal')->sum('amount');
-            if ((float) $request->amount > max(0, -$balance)) {
-                return response()->json(['status' => 'error', 'message' => 'Số tiền hoàn vượt quá tiền cọc còn lại tại ngày giao dịch.'], 422);
-            }
         }
 
         try {
@@ -211,6 +198,7 @@ class DebtController extends Controller
             ];
 
             $oldFundAccountId = null;
+            $oldSubjectId = null;
             $debtTransaction = null;
             $finTransaction = null;
 
@@ -219,6 +207,7 @@ class DebtController extends Controller
                     ->where('account_id', $accountId)
                     ->findOrFail($request->id);
                 $oldFundAccountId = $debtTransaction->fin_account_id;
+                $oldSubjectId = $debtTransaction->debt_subject_id;
 
                 if ($debtTransaction->fin_transaction_id) {
                     $finTransaction = FinTransaction::query()
@@ -249,11 +238,11 @@ class DebtController extends Controller
                     $catName = 'Vay Nợ';
                     $catColor = '#ff5722';
                 }
-                if ($entryType === 'deposit_paid') {
-                    $catName = 'Cọc tiền cho xưởng';
+                if (in_array($entryType, ['workshop_deposit', 'deposit_paid'], true)) {
+                    $catName = 'Cọc cho xưởng';
                     $catColor = '#0d9488';
                 } elseif ($entryType === 'deposit_refund') {
-                    $catName = 'Xưởng hoàn tiền cọc';
+                    $catName = 'Xưởng hoàn cọc';
                     $catColor = '#0d9488';
                 }
 
@@ -279,10 +268,10 @@ class DebtController extends Controller
                 if ($request->type === 'pay_interest') {
                     $actionLabel = 'Trả lãi nợ';
                 }
-                if ($entryType === 'deposit_paid') {
-                    $actionLabel = 'Cọc tiền cho xưởng';
+                if (in_array($entryType, ['workshop_deposit', 'deposit_paid'], true)) {
+                    $actionLabel = 'Cọc cho xưởng';
                 } elseif ($entryType === 'deposit_refund') {
-                    $actionLabel = 'Xưởng hoàn tiền cọc';
+                    $actionLabel = 'Xưởng hoàn cọc';
                 }
 
                 $description = "{$actionLabel}: {$subject->name}" . ($request->note ? " ({$request->note})" : '') . ' [Sổ nợ]';
@@ -313,6 +302,14 @@ class DebtController extends Controller
                 $debtTransaction = DebtTransaction::create($data);
             }
 
+            foreach (array_unique([$debtTransaction->debt_subject_id, $oldSubjectId]) as $subjectId) {
+                if ($subjectId && !$this->hasValidWorkshopBalance($accountId, (int) $subjectId)) {
+                    DB::rollBack();
+
+                    return response()->json(['status' => 'error', 'message' => 'Giá trị hàng xưởng trả vượt số tiền cọc còn lại.'], 422);
+                }
+            }
+
             foreach (array_unique([$skipFinanceTransaction ? null : $request->fin_account_id, $oldFundAccountId]) as $fundAccountId) {
                 if ($fundAccountId) {
                     app(FundController::class)->recomputeAccountBalance((int) $fundAccountId, $accountId);
@@ -336,6 +333,11 @@ class DebtController extends Controller
             ->where('account_id', $accountId)
             ->findOrFail($id);
 
+        if (in_array($transaction->entry_type, self::WORKSHOP_DEPOSITS, true)
+            && !$this->hasValidWorkshopBalance($accountId, (int) $transaction->debt_subject_id, $transaction->id)) {
+            return response()->json(['status' => 'error', 'message' => 'Không thể xóa cọc khi xưởng đã trả hàng từ khoản này.'], 422);
+        }
+
         if ($transaction->fin_transaction_id) {
             $finTransaction = FinTransaction::query()
                 ->where('account_id', $accountId)
@@ -351,6 +353,36 @@ class DebtController extends Controller
         $transaction->delete();
 
         return response()->json(['status' => 'success']);
+    }
+
+    private function isWorkshopTransaction(?string $entryType): bool
+    {
+        return in_array($entryType, self::WORKSHOP_DEPOSITS, true)
+            || in_array($entryType, self::WORKSHOP_RETURNS, true);
+    }
+
+    private function hasValidWorkshopBalance(int $accountId, int $subjectId, ?int $exceptId = null): bool
+    {
+        $transactions = DebtTransaction::query()
+            ->where('account_id', $accountId)
+            ->where('debt_subject_id', $subjectId)
+            ->whereIn('entry_type', [...self::WORKSHOP_DEPOSITS, ...self::WORKSHOP_RETURNS])
+            ->when($exceptId, fn ($query) => $query->where('id', '!=', $exceptId))
+            ->orderBy('transaction_date')
+            ->orderBy('id')
+            ->get(['entry_type', 'amount']);
+
+        $balance = 0;
+        foreach ($transactions as $transaction) {
+            $balance += in_array($transaction->entry_type, self::WORKSHOP_DEPOSITS, true)
+                ? (float) $transaction->amount
+                : -(float) $transaction->amount;
+            if ($balance < -0.005) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function accountId(Request $request): int

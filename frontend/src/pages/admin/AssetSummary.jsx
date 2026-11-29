@@ -31,7 +31,7 @@ const emptyAssetSummary = {
         pending_orders_net_amount: 0,
         other_deductions_amount: 0,
         debt_payable: 0,
-        workshop_deposit: 0,
+        workshop_receivable: 0,
     },
     settings: {
         delivered_unpaid_amount: 0,
@@ -90,7 +90,7 @@ const assetLabelMap = {
     pending_orders: 'Đơn mới/đang giao dự kiến',
     other_deductions: 'Chi khác',
     debt_payable: 'Nợ phải trả',
-    workshop_deposit: 'Tiền cọc tại xưởng',
+    workshop_receivable: 'Xưởng còn nợ tôi',
 };
 
 const assetNoteMap = {
@@ -100,10 +100,10 @@ const assetNoteMap = {
     pending_orders: 'COD sau hoàn - ship - đóng gói - thuế',
     other_deductions: 'Khoản chi/dự phòng nhập tay',
     debt_payable: 'Nợ đầu kỳ + ghi nợ - trả gốc',
-    workshop_deposit: 'Tiền cọc còn được trừ vào các lần lấy hàng',
+    workshop_receivable: 'Cọc cho xưởng - giá trị hàng xưởng trả',
 };
 
-const assetFormulaLabel = 'Tiền trong sổ + Tồn kho + VTP đã giao chưa trả + Đơn mới/đang giao dự kiến + Tiền cọc tại xưởng - Chi khác - Nợ phải trả';
+const assetFormulaLabel = 'Tiền trong sổ + Xưởng còn nợ tôi + Tồn kho + VTP đã giao chưa trả + Đơn mới/đang giao dự kiến - Chi khác - Nợ phải trả';
 
 export default function AssetSummary() {
     const {

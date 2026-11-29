@@ -685,12 +685,12 @@ class FundController extends Controller
                 'meta' => [],
             ],
             [
-                'key' => 'workshop_deposit',
+                'key' => 'workshop_receivable',
                 'type' => 'plus',
                 'source' => 'auto',
-                'label' => 'Tien coc tai xuong',
-                'amount' => $debtTotals['deposit'],
-                'note' => 'Tien da coc cho xuong con duoc tru vao cac lan lay hang sau.',
+                'label' => 'Xưởng còn nợ tôi',
+                'amount' => $debtTotals['workshop_receivable'],
+                'note' => 'Tiền đã cọc cho xưởng trừ giá trị hàng xưởng đã trả.',
                 'meta' => $debtTotals,
             ],
             [
@@ -706,10 +706,10 @@ class FundController extends Controller
 
         $grossAssets = round(
             $fundTotals['total']
+            + $debtTotals['workshop_receivable']
             + $inventoryTotals['value']
             + $settings['delivered_unpaid_amount']
-            + $pendingOrderTotals['net_amount']
-            + $debtTotals['deposit'],
+            + $pendingOrderTotals['net_amount'],
             2
         );
         $deductions = round($settings['other_deductions_amount'] + $debtTotals['payable'], 2);
@@ -726,12 +726,12 @@ class FundController extends Controller
                 'pending_orders_net_amount' => $pendingOrderTotals['net_amount'],
                 'other_deductions_amount' => $settings['other_deductions_amount'],
                 'debt_payable' => $debtTotals['payable'],
-                'workshop_deposit' => $debtTotals['deposit'],
+                'workshop_receivable' => $debtTotals['workshop_receivable'],
             ],
             'settings' => $settings,
             'rows' => $rows,
             'pending_orders' => $pendingOrderTotals,
-            'formula' => 'Tien trong so + Ton kho + VTP da giao chua tra + Don moi/dang giao du kien + Tien coc tai xuong - Chi khac - No phai tra',
+            'formula' => 'Tien trong so + Xuong con no toi + Ton kho + VTP da giao chua tra + Don moi/dang giao du kien - Chi khac - No phai tra',
         ];
     }
 
@@ -1041,27 +1041,32 @@ class FundController extends Controller
     private function debtAssetTotals(int $accountId): array
     {
         if (!Schema::hasTable('debt_subjects')) {
-            return ['payable' => 0, 'deposit' => 0, 'subject_count' => 0];
+            return ['payable' => 0, 'workshop_receivable' => 0, 'subject_count' => 0];
         }
 
         $subjects = DebtSubject::query()
             ->where('account_id', $accountId)
-            ->with(['transactions:id,debt_subject_id,type,amount'])
+            ->with(['transactions:id,debt_subject_id,type,entry_type,amount'])
             ->get(['id', 'initial_debt']);
 
-        $balances = $subjects->map(function (DebtSubject $subject) {
-            $borrowSum = $subject->transactions->where('type', 'borrow')->sum('amount');
-            $payPrincipalSum = $subject->transactions->where('type', 'pay_principal')->sum('amount');
+        $depositTypes = ['workshop_deposit', 'deposit_opening', 'deposit_paid'];
+        $returnTypes = ['workshop_goods_return', 'deposit_refund'];
+        $workshopTypes = [...$depositTypes, ...$returnTypes];
+        $payable = $subjects->sum(function (DebtSubject $subject) use ($workshopTypes) {
+            $ordinary = $subject->transactions->reject(fn ($transaction) => in_array($transaction->entry_type, $workshopTypes, true));
+            $borrowSum = $ordinary->where('type', 'borrow')->sum('amount');
+            $payPrincipalSum = $ordinary->where('type', 'pay_principal')->sum('amount');
 
-            return (float) ($subject->initial_debt ?? 0) + (float) $borrowSum - (float) $payPrincipalSum;
+            return max(0, (float) ($subject->initial_debt ?? 0) + (float) $borrowSum - (float) $payPrincipalSum);
         });
-
-        $payable = $balances->sum(fn ($balance) => max(0, $balance));
-        $deposit = $balances->sum(fn ($balance) => max(0, -$balance));
+        $workshopReceivable = $subjects->sum(fn (DebtSubject $subject) => max(0,
+            (float) $subject->transactions->whereIn('entry_type', $depositTypes)->sum('amount')
+            - (float) $subject->transactions->whereIn('entry_type', $returnTypes)->sum('amount')
+        ));
 
         return [
-            'payable' => round((float) $payable, 2),
-            'deposit' => round((float) $deposit, 2),
+            'payable' => round(max(0, (float) $payable), 2),
+            'workshop_receivable' => round((float) $workshopReceivable, 2),
             'subject_count' => $subjects->count(),
         ];
     }

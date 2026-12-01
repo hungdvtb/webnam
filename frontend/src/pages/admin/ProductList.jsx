@@ -1567,6 +1567,7 @@ const ProductList = () => {
     const columnSettingsRef = useRef(null);
     const importInputRef = useRef(null);
     const [products, setProducts] = useState([]);
+    const productListRequestIdRef = useRef(0);
     const [categories, setCategories] = useState([]);
     const [suppliers, setSuppliers] = useState([]);
     const [inventoryUnits, setInventoryUnits] = useState([]);
@@ -2646,7 +2647,7 @@ const ProductList = () => {
         per_page: savedState?.perPage || 20 
     });
 
-    const [isTrashView, setIsTrashView] = useState(savedState?.isTrashView || false);
+    const [isTrashView, setIsTrashView] = useState(false);
 
     // Sanitize saved filters to ensure category_id and type are always arrays (legacy compatibility)
     const getInitialFilters = () => {
@@ -2710,7 +2711,7 @@ const ProductList = () => {
             sortConfig: normalizeProductSortConfig(savedState?.sortConfig),
             page: savedState?.page || 1,
             perPage: savedState?.perPage || 20,
-            isTrashView: savedState?.isTrashView || false,
+            isTrashView: false,
             selectedIds: sanitizeStoredIdList(savedWorkingState?.selectedIds),
             expandedRows: sanitizeStoredIdList(savedWorkingState?.expandedRows),
             scrollTop: normalizeStoredScrollTop(savedWorkingState?.scrollTop),
@@ -2814,12 +2815,11 @@ const ProductList = () => {
             sortConfig,
             page: pagination.current_page,
             perPage: pagination.per_page,
-            isTrashView
         };
         if (typeof window !== 'undefined') {
             writeStorageJson(window.localStorage, PRODUCT_MANAGEMENT_PERSISTENT_STATE_KEY, stateToSave);
         }
-    }, [filters, sortConfig, pagination.current_page, pagination.per_page, isTrashView]);
+    }, [filters, sortConfig, pagination.current_page, pagination.per_page]);
 
     useEffect(() => {
         writeWorkingStateSnapshot({
@@ -3281,12 +3281,14 @@ const ProductList = () => {
     };
 
     const fetchProducts = async (page = 1, currentFilters = filters, currentSort = sortConfig, limit = pagination.per_page, attributeCatalog = allAttributes) => {
+        const requestId = ++productListRequestIdRef.current;
         setLoading(true);
         try {
             const normalizedFilters = sanitizeProductFilters(currentFilters, attributeCatalog);
             const params = buildQueryParams(page, normalizedFilters, currentSort, limit, attributeCatalog);
             params.summary = 1;
             const response = await productApi.getAll(params);
+            if (requestId !== productListRequestIdRef.current) return;
             const rawProducts = Array.isArray(response.data?.data) ? response.data.data : [];
             const normalizedProducts = normalizeAdminProductSearchRows(rawProducts, normalizedFilters.search);
             const responseTotal = Number(response.data?.total || 0);
@@ -3305,7 +3307,20 @@ const ProductList = () => {
                 total: normalizedTotal,
                 per_page: parseInt(response.data.per_page)
             });
-        } catch (error) { console.error("Error fetching products", error); } finally { setLoading(false); }
+        } catch (error) {
+            if (requestId === productListRequestIdRef.current) console.error("Error fetching products", error);
+        } finally {
+            if (requestId === productListRequestIdRef.current) setLoading(false);
+        }
+    };
+
+    const switchTrashView = (nextTrashView) => {
+        if (nextTrashView === isTrashView) return;
+        productListRequestIdRef.current += 1;
+        setProducts([]);
+        setExpandedRows([]);
+        setLoading(true);
+        setIsTrashView(nextTrashView);
     };
 
     const syncProductSortItems = (nextItems) => {
@@ -3544,9 +3559,8 @@ const ProductList = () => {
         setSelectedIds([]);
         setExpandedRows([]);
         setPagination(prev => ({ ...prev, current_page: 1 }));
-        setIsTrashView(false);
-        
-        fetchProducts(1, resetFilters, defaultSort);
+        switchTrashView(false);
+        if (!isTrashView) fetchProducts(1, resetFilters, defaultSort);
     };
 
     const handleRefresh = () => fetchProducts(1);
@@ -5216,9 +5230,10 @@ const ProductList = () => {
                         </div>
                         <button
                             type="button"
+                            disabled={isTrashView || !canUpdateProducts}
                             onClick={(event) => {
                                 event.stopPropagation();
-                                if (canUpdateProducts && editTargetId) {
+                                if (!isTrashView && canUpdateProducts && editTargetId) {
                                     navigateToProductForm(`/admin/products/edit/${editTargetId}`);
                                 }
                             }}
@@ -5285,7 +5300,7 @@ const ProductList = () => {
                         >
                             <span className="material-symbols-outlined text-[17px]">content_copy</span>
                         </button>
-                        {canUpdateProducts && (
+                        {!isTrashView && canUpdateProducts && (
                             <button
                                 type="button"
                                 onClick={(event) => {
@@ -6246,9 +6261,19 @@ const ProductList = () => {
 
             <div className="flex-none bg-[#F8FAFC] pb-3 space-y-2 md:pb-4">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <h1 className="admin-header-title italic">Quản lý sản phẩm</h1>
+                    <h1 className="admin-header-title italic">{isTrashView ? 'Sản phẩm đã xóa' : 'Quản lý sản phẩm'}</h1>
                     <AccountSelector user={user} />
                 </div>
+
+                {isTrashView && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
+                        <span className="material-symbols-outlined text-[18px]">delete</span>
+                        <span>Đang tìm trong sản phẩm đã xóa. Khôi phục sản phẩm trước khi sửa.</span>
+                        <button type="button" onClick={() => switchTrashView(false)} className="font-bold underline underline-offset-2">
+                            Xem sản phẩm hiện có
+                        </button>
+                    </div>
+                )}
 
                 <div className="bg-white border border-primary/10 p-2 shadow-sm rounded-sm flex flex-wrap items-center gap-2">
                     <div className="flex gap-1 items-center">
@@ -6491,7 +6516,7 @@ const ProductList = () => {
                         <div className="h-6 w-px bg-primary/20 mx-1"></div>
 
                         <button
-                            onClick={() => setIsTrashView(!isTrashView)}
+                            onClick={() => switchTrashView(!isTrashView)}
                             className={`p-1.5 border rounded-sm w-9 h-9 transition-all relative ${isTrashView ? 'bg-primary text-white border-primary shadow-inner' : 'bg-white text-primary/60 border border-primary/20 hover:text-primary hover:border-primary'}`}
                             title={isTrashView ? "Quay lại sản phẩm hiện có" : "Xem sản phẩm đã xóa"}
                         >
@@ -6505,7 +6530,7 @@ const ProductList = () => {
                             type="text"
                             name="search"
                             autoComplete="off"
-                            placeholder="Tìm nhanh sản phẩm theo SKU / tên / mã NCC..."
+                            placeholder={isTrashView ? 'Tìm sản phẩm đã xóa theo SKU / tên...' : 'Tìm nhanh sản phẩm theo SKU / tên / mã NCC...'}
                             className="w-full bg-primary/5 border border-primary/10 px-8 py-1.5 rounded-sm text-[14px] focus:outline-none focus:border-primary/30 transition-all relative z-0"
                             value={filters.search}
                             onChange={handleFilterChange}
@@ -7276,7 +7301,7 @@ const ProductList = () => {
                                             exit={{ opacity: 0, y: -10 }}
                                             onClick={(event) => handleRowSelectionClick(p.id, event)}
                                             onDoubleClick={() => {
-                                                if (canUpdateProducts) {
+                                                if (!isTrashView && canUpdateProducts) {
                                                     navigateToProductForm(`/admin/products/edit/${editTargetId}`);
                                                 }
                                             }}

@@ -5194,7 +5194,13 @@ const ProductForm = () => {
                 setExistingVariantSuperAttributes([]);
             }
         } catch (error) {
-            alert('Không thể tải thông tin sản phẩm.');
+            showToast({
+                message: error?.response?.status === 404
+                    ? 'Sản phẩm không còn trong danh sách hiện có. Nếu đã xóa, hãy khôi phục trong thùng rác trước khi sửa.'
+                    : 'Không thể tải thông tin sản phẩm. Vui lòng thử lại.',
+                type: error?.response?.status === 404 ? 'warning' : 'error',
+                duration: 7000,
+            });
             navigateBackToOrigin();
         }
     };

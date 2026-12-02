@@ -2057,13 +2057,67 @@ const productMatchesQuickFilterValue = (product, attribute, value) => {
     return getProductQuickFilterDisplayValues(product, attribute)
         .some((displayValue) => selectedValues.has(normalizeProductSearchText(displayValue)));
 };
+const getOwnProductQuickFilterDisplayValues = (product, attribute) => {
+    if (!product || !attribute?.id || isBundleProductQuickFilterAttribute(attribute)) return [];
+
+    const ownValues = getPickerAttributeValues(product)
+        .filter((entry) => String(entry?.attribute_id ?? entry?.attribute?.id ?? '') === String(attribute.id))
+        .flatMap((entry) => parseProductAttributeValueList(entry?.value));
+    if (ownValues.length > 0) return ownValues;
+
+    return (Array.isArray(product?.parent_attribute_values) ? product.parent_attribute_values : [])
+        .filter((entry) => String(entry?.attribute_id ?? entry?.attribute?.id ?? '') === String(attribute.id))
+        .flatMap((entry) => parseProductAttributeValueList(entry?.value));
+};
+const getNamedProductGlazeValue = (product, attribute) => {
+    if (normalizeProductSearchText(attribute?.name) !== 'loai men') return '';
+
+    const optionLabels = (attribute.options || [])
+        .map((option) => ({
+            value: normalizeQuickFilterOptionValue(option?.value),
+            label: normalizeProductSearchText(option?.label || option?.value),
+        }))
+        .filter((option) => option.value && option.label)
+        .sort((left, right) => right.label.length - left.label.length);
+
+    for (const title of [product?.bundle_option_title, product?.display_name, product?.name]) {
+        const normalizedTitle = normalizeProductSearchText(title);
+        if (!normalizedTitle) continue;
+        const namedOption = optionLabels.find((option) => ` ${normalizedTitle} `.includes(` ${option.label} `));
+        if (namedOption) return namedOption.value;
+    }
+
+    return '';
+};
 const scoreProductQuickFilterPriority = (product, criteria = []) => (
     (Array.isArray(criteria) ? criteria : []).reduce((score, criterion, index) => {
         if (!criterion?.attribute || !criterion?.value) return score;
 
+        const priority = Math.max(1000, 10000 - (index * 1000));
+        if (isBundleProductQuickFilterAttribute(criterion.attribute)) {
+            return productMatchesQuickFilterValue(product, criterion.attribute, criterion.value)
+                ? score + priority : score;
+        }
+
+        const selectedValues = new Set([
+            normalizeProductSearchText(criterion.value),
+            normalizeProductSearchText(getQuickFilterOptionLabel(criterion.attribute, criterion.value)),
+        ].filter(Boolean));
+        const ownValues = getOwnProductQuickFilterDisplayValues(product, criterion.attribute);
+        if (ownValues.length > 0) {
+            return ownValues.some((value) => selectedValues.has(normalizeProductSearchText(value)))
+                ? score + priority : score;
+        }
+
+        const namedGlazeValue = getNamedProductGlazeValue(product, criterion.attribute);
+        if (namedGlazeValue) {
+            return selectedValues.has(normalizeProductSearchText(namedGlazeValue))
+                ? score + priority : score;
+        }
+
+        // A shared bundle component can carry several attribute values. Treat it as a weak hint.
         return productMatchesQuickFilterValue(product, criterion.attribute, criterion.value)
-            ? score + Math.max(1000, 10000 - (index * 1000))
-            : score;
+            ? score + Math.round(priority / 10) : score;
     }, 0)
 );
 const buildDependentProductQuickFilterOptions = (products, primaryAttribute, primaryValue, secondaryAttribute) => {
@@ -5361,6 +5415,7 @@ const buildProductSearchEntries = (products = [], { includeNested = false } = {}
                 bundle_option_discounted_price: optionPrice,
                 type: baseEntry.type,
                 main_image: firstBundleImage,
+                attribute_values: baseEntry.attribute_values,
                 bundle_items: bundleItems,
                 bundle_item_count: bundleItems.length,
                 bundle_quantity_total: bundleItems.reduce((sum, bundleItem) => sum + (Number(bundleItem.quantity) || 0), 0),

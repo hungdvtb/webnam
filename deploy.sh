@@ -104,9 +104,11 @@ function restart_php_runtime() {
         return
     fi
 
+    bash "$PROJECT_ROOT/ops/configure-php-fpm-capacity.sh"
+
     for service in php8.4-fpm php8.3-fpm php8.2-fpm php8.1-fpm php8.0-fpm php-fpm; do
         if systemctl list-unit-files "$service.service" >/dev/null 2>&1 || systemctl status "$service" >/dev/null 2>&1; then
-            systemctl reload-or-restart "$service" || true
+            systemctl reload-or-restart "$service"
             echo -e "${GREEN}PHP runtime refreshed: $service.${NC}"
             return
         fi

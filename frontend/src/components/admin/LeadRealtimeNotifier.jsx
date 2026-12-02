@@ -20,6 +20,7 @@ import {
 
 const POLL_DELAY_MS = 2000;
 const FAST_POLL_DELAY_MS = 350;
+const HIDDEN_POLL_DELAY_MS = 15000;
 const ERROR_POLL_DELAY_MS = 5000;
 const MAX_ERROR_POLL_DELAY_MS = 60000;
 
@@ -270,7 +271,12 @@ const LeadRealtimeNotifier = ({ enabled = true }) => {
 
         const scheduleNextPoll = (delay = POLL_DELAY_MS) => {
             if (disposed) return;
+            if (timeoutId) window.clearTimeout(timeoutId);
             timeoutId = window.setTimeout(pollRealtime, delay);
+        };
+
+        const handleVisibilityChange = () => {
+            scheduleNextPoll(document.hidden ? HIDDEN_POLL_DELAY_MS : 0);
         };
 
         const pollRealtime = async () => {
@@ -329,15 +335,17 @@ const LeadRealtimeNotifier = ({ enabled = true }) => {
                 nextDelay = Math.min(ERROR_POLL_DELAY_MS * (2 ** Math.max(pollErrorCountRef.current - 1, 0)), MAX_ERROR_POLL_DELAY_MS);
             } finally {
                 requestInFlightRef.current = false;
-                scheduleNextPoll(nextDelay);
+                scheduleNextPoll(document.hidden ? Math.max(nextDelay, HIDDEN_POLL_DELAY_MS) : nextDelay);
             }
         };
 
+        document.addEventListener('visibilitychange', handleVisibilityChange);
         pollRealtime();
 
         return () => {
             disposed = true;
             requestInFlightRef.current = false;
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
             if (timeoutId) window.clearTimeout(timeoutId);
         };
     }, [activeAccountId, enabled, playLeadSound, ready, showToast, user?.id]);

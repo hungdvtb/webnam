@@ -4,7 +4,7 @@ import Pagination from '../../components/Pagination';
 import { useTableColumns } from '../../hooks/useTableColumns';
 import { useAuth } from '../../context/AuthContext';
 import { useUI } from '../../context/UIContext';
-import { describeApiConnectionError, isRetryableRequestError, leadApi } from '../../services/api';
+import { leadApi } from '../../services/api';
 import { consumeLeadListReturnHint, readLeadListViewState, writeLeadListViewState } from '../../utils/leadListViewState';
 import {
     dispatchLeadNotificationSettingsEvent,
@@ -23,10 +23,6 @@ const leadStatusSelectClassName = 'h-8 w-full min-w-0 max-w-full rounded-sm bord
 const LEAD_SELECT_COLUMN_WIDTH = 56;
 const MAX_NOTIFICATION_ITEMS = 12;
 const LEAD_LIST_COPY_RESET_MS = 1800;
-const LEAD_REALTIME_POLL_DELAY_MS = 2000;
-const LEAD_REALTIME_FAST_POLL_DELAY_MS = 350;
-const LEAD_REALTIME_ERROR_POLL_DELAY_MS = 5000;
-const LEAD_REALTIME_MAX_ERROR_POLL_DELAY_MS = 60000;
 const emptyFilters = { status: '', tag: '', date_from: '', date_to: '' };
 const LEAD_COLUMNS = [
     { id: 'placed_at', label: 'Thời gian đặt', minWidth: '150px' },
@@ -1756,7 +1752,6 @@ const LeadList = () => {
             ? window.Notification.permission
             : 'unsupported'
     ));
-    const [realtimeReady, setRealtimeReady] = useState(false);
     const [page, setPage] = useState(parsePageParam(searchParams.get('page')));
     const [filters, setFilters] = useState(() => buildFiltersFromParams(searchParams));
     const [draftFilters, setDraftFilters] = useState(() => buildFiltersFromParams(searchParams));
@@ -1786,7 +1781,6 @@ const LeadList = () => {
 
     const notificationPanelRef = useRef(null);
     const latestIdRef = useRef(0);
-    const realtimeCursorRef = useRef(realtimeCursor);
     const pageRef = useRef(page);
     const filtersRef = useRef(filters);
     const searchRef = useRef(debouncedQuickSearch);
@@ -1803,8 +1797,6 @@ const LeadList = () => {
     const audioContextRef = useRef(null);
     const notificationSoundQueuedRef = useRef(false);
     const notificationInteractionReadyRef = useRef(false);
-    const realtimeRequestInFlightRef = useRef(false);
-    const realtimePollErrorCountRef = useRef(0);
     const browserNotificationRef = useRef(null);
     const hydratedFromCacheRef = useRef(Boolean(initialLeadListViewState?.leads?.length));
     const isTrashViewRef = useRef(false);
@@ -1856,7 +1848,6 @@ const LeadList = () => {
     useEffect(() => { leadsRef.current = leads; }, [leads]);
     useEffect(() => { notificationItemsRef.current = notificationItems; }, [notificationItems]);
     useEffect(() => { latestIdRef.current = latestId; }, [latestId]);
-    useEffect(() => { realtimeCursorRef.current = realtimeCursor; }, [realtimeCursor]);
 
     useEffect(() => {
         if (loading && leads.length === 0) return;
@@ -2387,20 +2378,13 @@ const LeadList = () => {
     }, [showModal]);
 
     useEffect(() => {
-        let isMounted = true;
-
         const loadLeads = async () => {
             const useSilentRefresh = hydratedFromCacheRef.current && leadsRef.current.length > 0;
             await fetchLeads(page, { silent: useSilentRefresh, replaceData: true });
             hydratedFromCacheRef.current = false;
-            if (isMounted) setRealtimeReady(true);
         };
 
         loadLeads();
-
-        return () => {
-            isMounted = false;
-        };
     }, [page, filters, debouncedQuickSearch, isTrashView, fetchLeads]);
 
     useEffect(() => {
@@ -2458,6 +2442,7 @@ const LeadList = () => {
             if (!incoming.length) return;
 
             setNotificationItems((prev) => mergeNotificationItems(incoming, prev));
+            showBrowserLeadNotifications(incoming.filter((lead) => lead?.is_draft !== true));
 
             if (isTrashViewRef.current) return;
 
@@ -2473,102 +2458,7 @@ const LeadList = () => {
 
         window.addEventListener(LEAD_REALTIME_EVENT, handleRealtimeEvent);
         return () => window.removeEventListener(LEAD_REALTIME_EVENT, handleRealtimeEvent);
-    }, [fetchLeads]);
-
-    useEffect(() => {
-        if (!realtimeReady) return undefined;
-
-        let isDisposed = false;
-        let timeoutId = null;
-
-        const scheduleNextPoll = (delay = LEAD_REALTIME_POLL_DELAY_MS) => {
-            if (isDisposed) return;
-            timeoutId = window.setTimeout(pollRealtime, delay);
-        };
-
-        const pollRealtime = async () => {
-            if (realtimeRequestInFlightRef.current) {
-                scheduleNextPoll();
-                return;
-            }
-
-            realtimeRequestInFlightRef.current = true;
-            let nextDelay = LEAD_REALTIME_POLL_DELAY_MS;
-
-            try {
-                const currentCursor = realtimeCursorRef.current || {};
-                const response = await leadApi.realtime(
-                    currentCursor.changedAt
-                        ? { after_changed_at: currentCursor.changedAt, after_id: currentCursor.id || latestIdRef.current || 0 }
-                        : { after_id: latestIdRef.current || 0 },
-                    { maxRetries: 0 }
-                );
-                if (isDisposed) return;
-
-                const payload = response.data || {};
-                const incoming = Array.isArray(payload.items)
-                    ? payload.items.map(normalizeNotificationItem)
-                    : [];
-                const nextLatestId = payload.latest_id || latestIdRef.current || 0;
-                const nextRealtimeCursor = normalizeRealtimeCursor(payload);
-                const hasMore = payload.has_more === true;
-
-                if (typeof payload.unread_count !== 'undefined') {
-                    setNotificationUnreadCount(Math.max(0, Number(payload.unread_count || 0)));
-                }
-
-                if (nextLatestId > latestIdRef.current) setLatestId(nextLatestId);
-                if (nextRealtimeCursor.changedAt || nextRealtimeCursor.id) {
-                    setRealtimeCursor((prev) => (
-                        prev.changedAt === nextRealtimeCursor.changedAt && Number(prev.id || 0) === Number(nextRealtimeCursor.id || 0)
-                            ? prev
-                            : nextRealtimeCursor
-                    ));
-                }
-                if (hasMore) nextDelay = LEAD_REALTIME_FAST_POLL_DELAY_MS;
-                realtimePollErrorCountRef.current = 0;
-                if (!incoming.length) return;
-
-                setNotificationItems((prev) => mergeNotificationItems(incoming, prev));
-
-                showBrowserLeadNotifications(incoming.filter((lead) => lead?.is_draft !== true));
-                if (isTrashViewRef.current) {
-                    return;
-                }
-
-                const activePage = pageRef.current;
-                const activeFilters = filtersRef.current;
-                const activeSearch = searchRef.current;
-                const matchedIncoming = incoming.filter((lead) => leadMatchesFilters(lead, activeFilters, activeSearch));
-
-                if (activePage === 1 && matchedIncoming.length > 0) {
-                    setLeads((prev) => mergeLeadCollections(matchedIncoming, prev, paginationRef.current.per_page || 20));
-                }
-
-                fetchLeads(activePage, { silent: true, replaceData: activePage === 1 && matchedIncoming.length === 0 });
-            } catch (error) {
-                realtimePollErrorCountRef.current += 1;
-                if (!isRetryableRequestError(error) || realtimePollErrorCountRef.current === 1 || realtimePollErrorCountRef.current % 5 === 0) {
-                    console.warn('Lead realtime polling paused:', describeApiConnectionError(error));
-                }
-                nextDelay = Math.min(
-                    LEAD_REALTIME_ERROR_POLL_DELAY_MS * (2 ** Math.max(realtimePollErrorCountRef.current - 1, 0)),
-                    LEAD_REALTIME_MAX_ERROR_POLL_DELAY_MS
-                );
-            } finally {
-                realtimeRequestInFlightRef.current = false;
-                scheduleNextPoll(nextDelay);
-            }
-        };
-
-        pollRealtime();
-
-        return () => {
-            isDisposed = true;
-            realtimeRequestInFlightRef.current = false;
-            if (timeoutId) window.clearTimeout(timeoutId);
-        };
-    }, [fetchLeads, realtimeReady, showBrowserLeadNotifications]);
+    }, [fetchLeads, showBrowserLeadNotifications]);
 
     useEffect(() => {
         if (!pendingFocusLeadId) return;

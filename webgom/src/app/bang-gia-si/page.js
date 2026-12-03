@@ -540,6 +540,7 @@ export default async function WholesalePricePage({ searchParams }) {
           <a
             href={contactHref || "#wholesale-table"}
             className={styles.policyCta}
+            data-commerce-action="true"
             target={contactHref ? "_blank" : undefined}
             rel={contactHref ? "noreferrer" : undefined}
           >

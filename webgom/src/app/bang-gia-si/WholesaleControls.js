@@ -338,6 +338,7 @@ export default function WholesaleControls({
       <a
         href={contactHref || "#wholesale-policy"}
         className={styles.quoteButton}
+        data-commerce-action="true"
         target={isExternalHref(contactHref) ? "_blank" : undefined}
         rel={isExternalHref(contactHref) ? "noreferrer" : undefined}
       >

@@ -13,6 +13,7 @@ import {
   resolveCartItemImageUrl,
 } from '@/lib/media';
 import { trackAddToCart } from '@/lib/analytics';
+import { COMMERCE_ENABLED } from '@/lib/commerceVisibility';
 
 const CartContext = createContext();
 const CART_MEDIA_STORAGE_KEY = 'webgom_cart_media_version';
@@ -558,6 +559,7 @@ export function CartProvider({ children }) {
     bundleMeta = null,
     mediaContext = null,
   ) => {
+    if (!COMMERCE_ENABLED) return;
     const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
     const normalizedGroupedItems = cloneBundleEntries(groupedItems);
     const normalizedBundleSnapshot = cloneBundleEntries(bundleMeta?.bundleSnapshot);

@@ -67,6 +67,7 @@ export default function SimpleProductView({
                   <button
                     type="button"
                     className={styles.quickCartButton}
+                    data-commerce-action="true"
                     onClick={handleAddToCart}
                     aria-label="Thêm sản phẩm vào giỏ hàng"
                   >

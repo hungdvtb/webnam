@@ -13,6 +13,7 @@ import {
 } from "@/lib/categoryNavigation";
 import { useCart } from "@/context/CartContext";
 import { resolveImageObjectUrl, resolveMediaUrl } from "@/lib/media";
+import { COMMERCE_ENABLED } from "@/lib/commerceVisibility";
 
 const DEFAULT_BRAND_TITLE = "G\u1ed1m \u0110\u1ea1i Th\u00e0nh";
 const DEFAULT_SEARCH_PLACEHOLDER = "B\u1ea1n c\u1ea7n t\u00ecm s\u1ea3n ph\u1ea9m g\u00ec";
@@ -293,8 +294,7 @@ const buildMobileMenuItems = (items = []) => {
     findByRole("products") || createMobileMenuItem(MOBILE_FALLBACK_NAV_ITEMS.products),
     findByRole("about") || createMobileMenuItem(MOBILE_FALLBACK_NAV_ITEMS.about),
     findByRole("stores") || createMobileMenuItem(MOBILE_FALLBACK_NAV_ITEMS.stores),
-    MOBILE_CART_ITEM,
-    MOBILE_ORDER_ITEM,
+    ...(COMMERCE_ENABLED ? [MOBILE_CART_ITEM, MOBILE_ORDER_ITEM] : []),
   ];
 };
 const isMobileMenuItemActive = (pathname, item) => {
@@ -413,7 +413,12 @@ export default function Header({
   const mobileOrderNoticeTimerRef = useRef(null);
   const lastSearchTouchTimestampRef = useRef(0);
   const cartBadgeLabel = cartCount > 99 ? "99+" : cartCount;
-  const navigationItems = menuItems.length > 0 ? menuItems : DEFAULT_NAV_ITEMS;
+  const navigationItems = (menuItems.length > 0 ? menuItems : DEFAULT_NAV_ITEMS).filter((item) =>
+    COMMERCE_ENABLED || !["/cart", "/checkout", "/dat-hang"].some((route) => {
+      const href = String(item.url || item.link || "").split("?")[0];
+      return href === route || href.startsWith(route + "/");
+    })
+  );
   const mobileMenuItems = buildMobileMenuItems(navigationItems);
   const mobileProductCategoryTree = buildMobileProductCategoryTree(productCategories);
   const orderedMobileProductCategories = orderRootCategories(
@@ -1191,6 +1196,7 @@ export default function Header({
             ) : null}
           </form>
 
+          {COMMERCE_ENABLED ? (
           <Link
             href="/cart"
             className="cart-action"
@@ -1230,6 +1236,7 @@ export default function Header({
               </div>
             )}
           </Link>
+          ) : null}
         </div>
         </div>
 
@@ -1471,7 +1478,7 @@ export default function Header({
           ) : null}
 
           <nav className="mobile-bottom-nav" aria-label="Dieu huong nhanh tren di dong">
-            <div className="mobile-bottom-nav__inner">
+            <div className="mobile-bottom-nav__inner" style={{ gridTemplateColumns: "repeat(" + mobileMenuItems.length + ", minmax(0, 1fr))" }}>
               {mobileMenuItems.map((item) => {
                 const isProductsTrigger = item.id === "header-default-products" || item.shortLabel === "Sản phẩm";
                 const isProductInfoItem = isProductDetailPage && item.role === "about";

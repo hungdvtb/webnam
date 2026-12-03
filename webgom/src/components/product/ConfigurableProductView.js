@@ -26,11 +26,11 @@ function VariantActionPopover({ variantLabel, onAddToCart, onBuyNow, className =
         <p className={styles.bundleActionEyebrow}>Chọn phân loại</p>
         <h3 className={styles.bundleActionTitle}>{variantLabel}</h3>
         <div className={styles.bundleActionGrid}>
-          <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary}>
+          <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary} data-commerce-action="true">
             <span className="material-symbols-outlined">add_shopping_cart</span>
             Thêm vào giỏ
           </button>
-          <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary}>
+          <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary} data-commerce-action="true">
             <span className="material-symbols-outlined">shopping_bag</span>
             Mua ngay
           </button>

@@ -295,7 +295,7 @@ export default function WholesaleOrderTable({
         className={styles.orderSummaryBar}
         data-wholesale-sticky-layer="summary"
       >
-        <div className={styles.orderSummaryMeta}>
+        <div className={styles.orderSummaryMeta} data-commerce-action="true">
           <span className="material-symbols-outlined" aria-hidden="true">shopping_cart</span>
           <strong>{selectedLineCount > 0 ? `Đã chọn ${formatNumber(selectedLineCount)} mẫu` : "Chưa chọn mẫu"}</strong>
           <span>{formatNumber(selectedQuantity)} sản phẩm</span>
@@ -319,6 +319,7 @@ export default function WholesaleOrderTable({
         <button
           type="button"
           className={styles.orderSummaryButton}
+          data-commerce-action="true"
           onClick={() => setIsOrderModalOpen(true)}
           disabled={selectedLineCount === 0}
         >

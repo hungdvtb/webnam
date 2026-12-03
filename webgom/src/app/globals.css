@@ -149,3 +149,11 @@ a {
   height: 100%;
   border: 0;
 }
+
+/* Temporary storefront switch: restore with NEXT_PUBLIC_COMMERCE_ENABLED=true. */
+body[data-commerce-enabled="false"] [data-commerce-action="true"],
+body[data-commerce-enabled="false"] .cart-action,
+body[data-commerce-enabled="false"] a[href="/cart"],
+body[data-commerce-enabled="false"] .mobile-bottom-item-order {
+  display: none !important;
+}

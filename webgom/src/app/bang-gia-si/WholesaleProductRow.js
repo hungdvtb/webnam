@@ -553,6 +553,7 @@ export default function WholesaleProductRow({
             <button
               type="button"
               className={styles.addOrderButton}
+              data-commerce-action="true"
               onClick={() => onAddOrderItem?.(productOrderItem)}
               disabled={displayStock <= 0 || wholesalePrice <= 0}
             >
@@ -758,6 +759,7 @@ export default function WholesaleProductRow({
                           <button
                             type="button"
                             className={styles.addOrderButton}
+                            data-commerce-action="true"
                             onClick={() => onAddOrderItem?.(variantOrderItem)}
                             disabled={variantStock <= 0 || variantWholesalePrice <= 0}
                           >

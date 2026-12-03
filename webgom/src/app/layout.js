@@ -10,6 +10,7 @@ import LeadAttributionTracker from "@/components/common/LeadAttributionTracker";
 import WebAnalyticsTracker from "@/components/common/WebAnalyticsTracker";
 import { Roboto } from "next/font/google";
 import { getServerPublicHost } from "@/lib/serverPublicHost";
+import { COMMERCE_ENABLED } from "@/lib/commerceVisibility";
 
 const roboto = Roboto({
   weight: ["100", "300", "400", "500", "700", "900"],
@@ -196,7 +197,7 @@ export default async function RootLayout({ children }) {
         />
         <script dangerouslySetInnerHTML={{ __html: OPENAI_ADS_PIXEL_SCRIPT }} />
       </head>
-      <body>
+      <body data-commerce-enabled={COMMERCE_ENABLED ? "true" : "false"}>
         <TrackingScripts settings={settings} />
         <Suspense fallback={null}>
           <LeadAttributionTracker />

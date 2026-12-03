@@ -12,7 +12,7 @@ export default function BuyButtons({
   const textTransformStyle = disableUppercase ? { textTransform: 'none' } : undefined;
 
   return (
-    <div className={styles.buyGrid}>
+    <div className={styles.buyGrid} data-commerce-action="true">
       <button className={styles.btnPrimary} onClick={onAddToCart} style={textTransformStyle}>
         <span className="material-symbols-outlined">add_shopping_cart</span>
         {addToCartLabel}

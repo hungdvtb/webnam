@@ -15,6 +15,7 @@ import SearchableSelect from '@/components/ui/SearchableSelect';
 import ComponentSelectionModal from '@/components/product/common/ComponentSelectionModal';
 import styles from './cart.module.css';
 import ThankYouView from '@/components/common/ThankYouView';
+import { COMMERCE_ENABLED } from '@/lib/commerceVisibility';
 
 const CART_META_IGNORED_KEYS = new Set([
   'variant_id',
@@ -401,7 +402,7 @@ const findCartBundleAnchorNode = (anchorKey = '') => {
   ) || null;
 };
 
-export default function CartPage() {
+function CartPageContent() {
   const {
     cartItems,
     removeFromCart,
@@ -2422,4 +2423,18 @@ export default function CartPage() {
       </div>
     </div>
   );
+}
+
+export default function CartPage() {
+  if (!COMMERCE_ENABLED) {
+    return (
+      <main style={{ maxWidth: 720, margin: '5rem auto', padding: '0 1.5rem', textAlign: 'center' }}>
+        <h1 style={{ marginBottom: '1rem' }}>Chức năng đặt hàng tạm thời chưa mở</h1>
+        <p>Vui lòng liên hệ trực tiếp nếu bạn cần tư vấn sản phẩm.</p>
+        <Link href="/" style={{ display: 'inline-block', marginTop: '1.5rem' }}>Về trang chủ</Link>
+      </main>
+    );
+  }
+
+  return <CartPageContent />;
 }

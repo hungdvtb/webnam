@@ -184,11 +184,11 @@ function BundleActionPopup({
           </button>
 
           <div className={styles.bundleActionGrid}>
-            <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary}>
+            <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary} data-commerce-action="true">
               <span className="material-symbols-outlined">add_shopping_cart</span>
               Thêm vào giỏ
             </button>
-            <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary}>
+            <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary} data-commerce-action="true">
               <span className="material-symbols-outlined">shopping_bag</span>
               Mua ngay
             </button>
@@ -220,11 +220,11 @@ function BundleActionCard({
         Xem chi tiáº¿t vÃ  tÃ¹y chá»‰nh thÃ nh pháº§n bá»™
       </button>
       <div className={styles.bundleActionGrid}>
-        <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary}>
+        <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary} data-commerce-action="true">
           <span className="material-symbols-outlined">add_shopping_cart</span>
           ThÃªm vÃ o giá»
         </button>
-        <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary}>
+        <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary} data-commerce-action="true">
           <span className="material-symbols-outlined">shopping_bag</span>
           Mua ngay
         </button>
@@ -248,11 +248,11 @@ function InlineBundleActionPopover({ configName, onViewDetails, onAddToCart, onB
           Xem chi tiết và tùy chỉnh thành phần bộ
         </button>
         <div className={styles.bundleActionGrid}>
-          <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary}>
+          <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary} data-commerce-action="true">
             <span className="material-symbols-outlined">add_shopping_cart</span>
             Thêm vào giỏ
           </button>
-          <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary}>
+          <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary} data-commerce-action="true">
             <span className="material-symbols-outlined">shopping_bag</span>
             Mua ngay
           </button>
@@ -284,11 +284,11 @@ function MobileBundleActionPopover({ configName, onViewDetails, onAddToCart, onB
           </span>
         </button>
         <div className={styles.bundleActionGrid}>
-          <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary}>
+          <button type="button" onClick={onAddToCart} className={styles.bundleActionPrimary} data-commerce-action="true">
             <span className="material-symbols-outlined">add_shopping_cart</span>
             {'Th\u00EAm v\u00E0o gi\u1ECF'}
           </button>
-          <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary}>
+          <button type="button" onClick={onBuyNow} className={styles.bundleActionSecondary} data-commerce-action="true">
             <span className="material-symbols-outlined">shopping_bag</span>
             {'Mua ngay'}
           </button>
@@ -1513,6 +1513,7 @@ export default function BundleProductView({
                 <button
                   type="button"
                   className={builderStyles.mobileConfigBuyBtn}
+                  data-commerce-action="true"
                   onClick={() => handleBuyTabConfig(tabItems, tabFinalPrice)}
                   style={sentenceCaseButtonStyle}
                 >
@@ -1675,6 +1676,7 @@ export default function BundleProductView({
             {handleBuyTabConfig && tabItems.some(i => !i.removed) && (
               <button
                 className={builderStyles.buyTabBtnSmall}
+                data-commerce-action="true"
                 onClick={() => handleBuyTabConfig(tabItems, tabFinalPrice)}
                 style={sentenceCaseButtonStyle}
               >
@@ -1991,6 +1993,7 @@ export default function BundleProductView({
                   {handleBuyTabConfig && tabItems.some(i => !i.removed) && (
                     <button
                       className={builderStyles.buyTabBtnSmall}
+                      data-commerce-action="true"
                       onClick={() => handleBuyTabConfig(tabItems, tabFinalPrice)}
                       style={sentenceCaseButtonStyle}
                     >
@@ -2293,6 +2296,7 @@ export default function BundleProductView({
                     {handleBuyTabConfig && tabItems.some(i => !i.removed) && (
                       <button
                         className={builderStyles.buyTabBtn}
+                        data-commerce-action="true"
                         onClick={() => handleBuyTabConfig(tabItems, tabFinalPrice)}
                         style={sentenceCaseButtonStyle}
                       >

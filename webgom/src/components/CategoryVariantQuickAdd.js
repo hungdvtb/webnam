@@ -1239,6 +1239,7 @@ export default function CategoryVariantQuickAdd({
       <button
         type="button"
         className={buttonClassName}
+        data-commerce-action="true"
         onClick={handleButtonClick}
         disabled={isLoadingOptions}
         aria-haspopup={pickerWillOpenDialog ? 'dialog' : undefined}

@@ -8078,6 +8078,7 @@ const OrderForm = () => {
     const [orderKind, setOrderKind] = useState(() => (
         !isEdit && requestedOrderKind === DRAFT_ORDER_KIND ? DRAFT_ORDER_KIND : MAIN_ORDER_KIND
     ));
+    const preferExpectedCostForProductSelection = !isEdit || isDraftOrderKind(orderKind);
     const orderKindMeta = getOrderKindMeta(orderKind);
     const [products, setProducts] = useState([]);
     const [productSearchRevision, setProductSearchRevision] = useState(0);
@@ -10693,7 +10694,7 @@ const navigateBack = useCallback(() => {
     const handleSelectOrderAiLineReplacement = useCallback(async (lineId, entry) => {
         if (!entry) return;
 
-        const replacement = buildOrderItemsFromSearchEntry(entry, !isEdit)[0];
+        const replacement = buildOrderItemsFromSearchEntry(entry, preferExpectedCostForProductSelection)[0];
         if (!replacement) {
             showTransientNotification('error', 'Không thể đổi sang sản phẩm đã chọn.');
             return;
@@ -10746,7 +10747,7 @@ const navigateBack = useCallback(() => {
                 ? 'Đã đổi nhanh sản phẩm cho dòng AI.'
                 : 'Đã đổi sản phẩm cho dòng trong đơn.'
         );
-    }, [closeOrderAiReplacePicker, formData.items, isEdit, showTransientNotification]);
+    }, [closeOrderAiReplacePicker, formData.items, preferExpectedCostForProductSelection, showTransientNotification]);
 
     const handleClearActualProductOverride = useCallback(async (lineId) => {
         const currentLine = formData.items.find((item) => normalizeCanvasText(item?.line_id) === normalizeCanvasText(lineId));
@@ -10786,7 +10787,7 @@ const navigateBack = useCallback(() => {
     const handleSelectActualProductReplacement = useCallback(async (lineId, entry) => {
         if (!entry) return;
 
-        const replacement = buildOrderItemsFromSearchEntry(entry, !isEdit)[0];
+        const replacement = buildOrderItemsFromSearchEntry(entry, preferExpectedCostForProductSelection)[0];
         if (!replacement) {
             showTransientNotification('error', 'Không thể chọn sản phẩm gửi thực tế.');
             return;
@@ -10851,7 +10852,7 @@ const navigateBack = useCallback(() => {
 
         closeActualProductPicker();
         showTransientNotification('success', 'Đã gán sản phẩm gửi thực tế cho dòng đã chọn.');
-    }, [closeActualProductPicker, formData.items, handleClearActualProductOverride, isEdit, showTransientNotification]);
+    }, [closeActualProductPicker, formData.items, handleClearActualProductOverride, preferExpectedCostForProductSelection, showTransientNotification]);
     const handleSelectWarehousePickingReplacement = useCallback(async (lineId, entry) => {
         await handleSelectActualProductReplacement(lineId, entry);
         closeOrderAiReplacePicker();
@@ -11030,7 +11031,7 @@ const navigateBack = useCallback(() => {
             }
 
             const additions = readyItems.flatMap((item) => (
-                buildOrderItemsFromSearchEntry(item.selected_entry, !isEdit).map((addition, additionIndex) => ({
+                buildOrderItemsFromSearchEntry(item.selected_entry, preferExpectedCostForProductSelection).map((addition, additionIndex) => ({
                     ...addition,
                     line_id: addition?.line_id || `${sessionId}-${item.line_key}-${additionIndex + 1}`,
                     quantity: normalizeOrderLineQuantity(addition?.quantity ?? 1) * normalizeOrderLineQuantity(item.quantity),
@@ -11096,7 +11097,7 @@ const navigateBack = useCallback(() => {
     }, [
         buildOrderAiLastRunInputSnapshot,
         clearOrderAiFile,
-        isEdit,
+        preferExpectedCostForProductSelection,
         orderAiFile,
         orderAiInput,
         orderAiSelectedRuleKey,
@@ -11354,7 +11355,7 @@ const navigateBack = useCallback(() => {
                     enrichedProduct.parent_product_id = parentId;
                 }
 
-                const addition = buildOrderItemsFromSearchEntry(enrichedProduct, !isEdit)[0];
+                const addition = buildOrderItemsFromSearchEntry(enrichedProduct, preferExpectedCostForProductSelection)[0];
                 
                 if (addition) {
                     nextItems[index] = {
@@ -11372,7 +11373,7 @@ const navigateBack = useCallback(() => {
 
         setSelectedLineItemIds(new Set());
         showTransientNotification('success', `Đã đổi thành công ${replacements.length} sản phẩm.`);
-    }, [isEdit, showTransientNotification]);
+    }, [preferExpectedCostForProductSelection, showTransientNotification]);
 
     const applyBulkCategoryGroupReplacements = useCallback((previewRows) => {
         const replacements = (Array.isArray(previewRows) ? previewRows : [])
@@ -11412,7 +11413,7 @@ const navigateBack = useCallback(() => {
                 enrichedProduct.parent_product_id = parentId;
             }
 
-            const addition = buildOrderItemsFromSearchEntry(enrichedProduct, !isEdit)[0];
+            const addition = buildOrderItemsFromSearchEntry(enrichedProduct, preferExpectedCostForProductSelection)[0];
             if (!addition) return;
 
             const replacementItem = createOrderLineItem({
@@ -11455,7 +11456,7 @@ const navigateBack = useCallback(() => {
         });
         setSelectedLineItemIds(new Set());
         showTransientNotification('success', `Đã đổi nhóm ${undoItems.length} sản phẩm và giữ nguyên giá chốt.`);
-    }, [formData.items, isEdit, showTransientNotification]);
+    }, [formData.items, preferExpectedCostForProductSelection, showTransientNotification]);
 
     const selectedOrderLineItems = useMemo(
         () => formData.items.filter((item) => selectedLineItemIds.has(normalizeCanvasText(item?.line_id))),
@@ -11841,7 +11842,7 @@ const navigateBack = useCallback(() => {
 
         try {
             const additions = readyItems.flatMap((item) => (
-                buildOrderItemsFromSearchEntry(item.selected_entry, !isEdit).map((addition) => ({
+                buildOrderItemsFromSearchEntry(item.selected_entry, preferExpectedCostForProductSelection).map((addition) => ({
                     ...addition,
                     quantity: normalizeOrderLineQuantity(addition?.quantity ?? 1) * normalizeOrderLineQuantity(item.quantity),
                 }))
@@ -11875,7 +11876,7 @@ const navigateBack = useCallback(() => {
         } finally {
             setOrderAiApplying(false);
         }
-    }, [isEdit, orderAiPreview, showTransientNotification]);
+    }, [orderAiPreview, preferExpectedCostForProductSelection, showTransientNotification]);
 
     const buildReplacementDeclarationSearchParams = useCallback((term = '') => {
         const params = {
@@ -15618,7 +15619,7 @@ const navigateBack = useCallback(() => {
         detectAdministrativeAddress(e.target.value);
     };
     const appendProductToOrder = useCallback((product, options = {}) => {
-        const itemsToAppend = buildOrderItemsFromSearchEntry(product, !isEdit);
+        const itemsToAppend = buildOrderItemsFromSearchEntry(product, preferExpectedCostForProductSelection);
         if (itemsToAppend.length === 0) return;
         const entryKind = String(product?.entry_kind || SEARCH_ENTRY_PRODUCT);
 
@@ -15645,7 +15646,7 @@ const navigateBack = useCallback(() => {
         });
 
         setShowSearchHistory(false);
-    }, [isEdit, pushSearchHistory, searchTerm]);
+    }, [preferExpectedCostForProductSelection, pushSearchHistory, searchTerm]);
 
     const addProductById = useCallback((product) => {
         if (!product) return;

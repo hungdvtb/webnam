@@ -2706,9 +2706,14 @@ class OrderController extends Controller
             }
             $quantity = InventoryQuantity::normalize($item['quantity']);
             $price = round((float) ($item['price'] ?? $product->price ?? 0), 2);
-            $costPrice = $actualProduct
-                ? ImportCostRounding::roundUnitCost($actualProduct->cost_price ?? $actualProduct->expected_cost ?? $item['cost_price'] ?? 0)
-                : ImportCostRounding::roundUnitCost($item['cost_price'] ?? $product->cost_price ?? $product->expected_cost ?? 0);
+            $costPrice = ImportCostRounding::roundUnitCost(
+                $item['cost_price']
+                ?? $actualProduct?->cost_price
+                ?? $actualProduct?->expected_cost
+                ?? $product->cost_price
+                ?? $product->expected_cost
+                ?? 0
+            );
             $costTotal = ImportCostRounding::lineTotal($costPrice, $quantity);
             $profitTotal = round(($price * $quantity) - $costTotal, 2);
             $sourceAccounts = $this->resolveOrderItemSourceAccounts($order, $product, $actualProduct ?: $product, $item);

@@ -710,6 +710,42 @@ class OrderDraftFlowTest extends TestCase
         $this->assertSame(1054000.0, (float) $order->cost_total);
     }
 
+    public function test_updating_draft_keeps_saved_cost_and_accepts_expected_cost_for_added_products(): void
+    {
+        [$account, $user] = $this->authenticate();
+        $savedProduct = $this->createProduct($account, [
+            'sku' => 'DRAFT-SAVED-COST', 'price' => 300000, 'cost_price' => 120000, 'expected_cost' => 100000,
+        ]);
+        $addedProduct = $this->createProduct($account, [
+            'sku' => 'DRAFT-ADDED-COST', 'price' => 450000, 'cost_price' => 310000, 'expected_cost' => 230000,
+        ]);
+        $orderedProduct = $this->createProduct($account, [
+            'sku' => 'DRAFT-ORDERED-REPLACEMENT', 'price' => 600000,
+        ]);
+        $actualProduct = $this->createProduct($account, [
+            'sku' => 'DRAFT-ACTUAL-REPLACEMENT', 'price' => 600000, 'cost_price' => 573000, 'expected_cost' => 315000,
+        ]);
+        $draft = $this->createDraftOrder($account, $user, $savedProduct, ['item_cost_price' => 100000]);
+        $savedItem = $draft->items()->firstOrFail();
+
+        $this->withHeaders($this->headers($account))
+            ->putJson("/api/orders/{$draft->id}", [
+                'order_kind' => Order::KIND_DRAFT,
+                'items' => [
+                    ['order_item_id' => $savedItem->id, 'product_id' => $savedProduct->id, 'quantity' => 1, 'price' => 300000, 'cost_price' => 100000],
+                    ['product_id' => $addedProduct->id, 'quantity' => 1, 'price' => 450000, 'cost_price' => 230000],
+                    ['product_id' => $orderedProduct->id, 'actual_product_id' => $actualProduct->id, 'quantity' => 1, 'price' => 600000, 'cost_price' => 315000],
+                ],
+            ])
+            ->assertOk();
+
+        $draft = $draft->fresh(['items']);
+        $this->assertSame(100000.0, (float) $draft->items->firstWhere('product_id', $savedProduct->id)->cost_price);
+        $this->assertSame(230000.0, (float) $draft->items->firstWhere('product_id', $addedProduct->id)->cost_price);
+        $this->assertSame(315000.0, (float) $draft->items->firstWhere('actual_product_id', $actualProduct->id)->cost_price);
+        $this->assertSame(645000.0, (float) $draft->cost_total);
+    }
+
     public function test_store_official_order_allows_negative_inventory_when_stock_is_empty(): void
     {
         [$account] = $this->authenticate();

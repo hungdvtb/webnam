@@ -175,6 +175,46 @@ class InventorySlipTrashTest extends TestCase
         $this->assertNull($remainingTrashRows->firstWhere('code', $exportOrder->order_number));
     }
 
+    public function test_bulk_import_delete_rolls_back_when_one_import_has_downstream_inventory(): void
+    {
+        [$account, $user] = $this->authenticate();
+        $supplier = $this->createSupplier($account);
+        $service = app(InventoryService::class);
+        $freeProduct = $this->createProduct($account, $supplier);
+        $linkedProduct = $this->createProduct($account, $supplier);
+
+        $imports = collect([$freeProduct, $linkedProduct])->map(fn (Product $product) => $service->createImport([
+            'supplier_id' => $supplier->id,
+            'import_date' => now()->toDateString(),
+            'items' => [[
+                'product_id' => $product->id,
+                'quantity' => 5,
+                'received_quantity' => 5,
+                'unit_cost' => 100,
+                'update_supplier_price' => false,
+            ]],
+        ], $account->id, $user->id));
+
+        $service->createDocument('adjustment', [
+            'document_date' => now()->toDateString(),
+            'items' => [[
+                'product_id' => $linkedProduct->id,
+                'quantity' => -1,
+                'unit_cost' => 100,
+            ]],
+        ], $account->id, $user->id);
+
+        $this->withHeaders($this->headers($account))
+            ->postJson('/api/inventory/imports/bulk-delete', ['ids' => $imports->pluck('id')->all()])
+            ->assertUnprocessable();
+
+        foreach ($imports as $import) {
+            $this->assertNull(InventoryImport::withTrashed()->findOrFail($import->id)->deleted_at);
+        }
+        $this->assertSame(5, (int) $freeProduct->fresh()->stock_quantity);
+        $this->assertSame(4, (int) $linkedProduct->fresh()->stock_quantity);
+    }
+
     private function authenticate(): array
     {
         $account = Account::query()->create([

@@ -2033,9 +2033,11 @@ class InventoryController extends Controller
             return response()->json(['message' => 'Có phiếu nhập không tồn tại hoặc không còn khả dụng.'], 422);
         }
 
-        foreach ($imports as $import) {
-            $this->inventoryService->deleteImport($import);
-        }
+        DB::transaction(function () use ($imports) {
+            foreach ($imports as $import) {
+                $this->inventoryService->deleteImport($import);
+            }
+        });
 
         return response()->json([
             'message' => 'Đã xóa các phiếu nhập đã chọn.',

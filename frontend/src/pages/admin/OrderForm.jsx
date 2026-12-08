@@ -3766,6 +3766,14 @@ const resolveProductCostPrice = (product, fallback = 0) => resolveRoundedImportC
     product?.product?.expected_cost,
     fallback
 ), fallback);
+const resolveExpectedProductCostPrice = (product, fallback = 0) => resolveRoundedImportCostValue(resolveMoneyValue(
+    product?.expected_cost,
+    product?.product?.expected_cost,
+    product?.cost_price,
+    product?.current_cost_price,
+    product?.product?.cost_price,
+    fallback
+), fallback);
 const resolveActualReplacementFinancialPreview = (entry, currentLine = null) => {
     const quantity = Math.max(MIN_ORDER_ITEM_QUANTITY, parseQuantityNumber(currentLine?.quantity, 1) || 1);
     const lockedPrice = resolveMoneyValue(
@@ -5047,11 +5055,12 @@ const appendOrderItemsWithMergeResult = (currentItems = [], additions = [], { in
     };
 };
 const appendOrderItemsWithMerge = (currentItems = [], additions = [], options = {}) => appendOrderItemsWithMergeResult(currentItems, additions, options).items;
-const buildOrderItemsFromSearchEntry = (entry) => {
+const buildOrderItemsFromSearchEntry = (entry, preferExpectedCost = false) => {
     if (!entry || typeof entry !== 'object') {
         return [];
     }
 
+    const resolveLineCost = preferExpectedCost ? resolveExpectedProductCostPrice : resolveProductCostPrice;
     const entryKind = String(entry?.entry_kind || SEARCH_ENTRY_PRODUCT);
 
     if (entryKind === SEARCH_ENTRY_BUNDLE_OPTION) {
@@ -5083,7 +5092,7 @@ const buildOrderItemsFromSearchEntry = (entry) => {
                     unit_name: resolveOrderUnitLabel(bundleItem),
                     quantity,
                     price: unitPrice,
-                    cost_price: resolveProductCostPrice(bundleItem),
+                    cost_price: resolveLineCost(bundleItem),
                     computed_stock: bundleItem?.computed_stock,
                     pending_export_quantity: bundleItem?.pending_export_quantity,
                     available_to_sell: bundleItem?.available_to_sell,
@@ -5135,7 +5144,7 @@ const buildOrderItemsFromSearchEntry = (entry) => {
         unit_name: resolveOrderUnitLabel(entry),
         quantity: 1,
         price: Number(entry?.price ?? 0) || 0,
-        cost_price: resolveProductCostPrice(entry),
+        cost_price: resolveLineCost(entry),
         computed_stock: entry?.computed_stock,
         pending_export_quantity: entry?.pending_export_quantity,
         available_to_sell: entry?.available_to_sell,
@@ -10684,7 +10693,7 @@ const navigateBack = useCallback(() => {
     const handleSelectOrderAiLineReplacement = useCallback(async (lineId, entry) => {
         if (!entry) return;
 
-        const replacement = buildOrderItemsFromSearchEntry(entry)[0];
+        const replacement = buildOrderItemsFromSearchEntry(entry, !isEdit)[0];
         if (!replacement) {
             showTransientNotification('error', 'Không thể đổi sang sản phẩm đã chọn.');
             return;
@@ -10737,7 +10746,7 @@ const navigateBack = useCallback(() => {
                 ? 'Đã đổi nhanh sản phẩm cho dòng AI.'
                 : 'Đã đổi sản phẩm cho dòng trong đơn.'
         );
-    }, [closeOrderAiReplacePicker, formData.items, showTransientNotification]);
+    }, [closeOrderAiReplacePicker, formData.items, isEdit, showTransientNotification]);
 
     const handleClearActualProductOverride = useCallback(async (lineId) => {
         const currentLine = formData.items.find((item) => normalizeCanvasText(item?.line_id) === normalizeCanvasText(lineId));
@@ -10777,7 +10786,7 @@ const navigateBack = useCallback(() => {
     const handleSelectActualProductReplacement = useCallback(async (lineId, entry) => {
         if (!entry) return;
 
-        const replacement = buildOrderItemsFromSearchEntry(entry)[0];
+        const replacement = buildOrderItemsFromSearchEntry(entry, !isEdit)[0];
         if (!replacement) {
             showTransientNotification('error', 'Không thể chọn sản phẩm gửi thực tế.');
             return;
@@ -10842,7 +10851,7 @@ const navigateBack = useCallback(() => {
 
         closeActualProductPicker();
         showTransientNotification('success', 'Đã gán sản phẩm gửi thực tế cho dòng đã chọn.');
-    }, [closeActualProductPicker, formData.items, handleClearActualProductOverride, showTransientNotification]);
+    }, [closeActualProductPicker, formData.items, handleClearActualProductOverride, isEdit, showTransientNotification]);
     const handleSelectWarehousePickingReplacement = useCallback(async (lineId, entry) => {
         await handleSelectActualProductReplacement(lineId, entry);
         closeOrderAiReplacePicker();
@@ -11021,7 +11030,7 @@ const navigateBack = useCallback(() => {
             }
 
             const additions = readyItems.flatMap((item) => (
-                buildOrderItemsFromSearchEntry(item.selected_entry).map((addition, additionIndex) => ({
+                buildOrderItemsFromSearchEntry(item.selected_entry, !isEdit).map((addition, additionIndex) => ({
                     ...addition,
                     line_id: addition?.line_id || `${sessionId}-${item.line_key}-${additionIndex + 1}`,
                     quantity: normalizeOrderLineQuantity(addition?.quantity ?? 1) * normalizeOrderLineQuantity(item.quantity),
@@ -11087,6 +11096,7 @@ const navigateBack = useCallback(() => {
     }, [
         buildOrderAiLastRunInputSnapshot,
         clearOrderAiFile,
+        isEdit,
         orderAiFile,
         orderAiInput,
         orderAiSelectedRuleKey,
@@ -11344,7 +11354,7 @@ const navigateBack = useCallback(() => {
                     enrichedProduct.parent_product_id = parentId;
                 }
 
-                const addition = buildOrderItemsFromSearchEntry(enrichedProduct)[0];
+                const addition = buildOrderItemsFromSearchEntry(enrichedProduct, !isEdit)[0];
                 
                 if (addition) {
                     nextItems[index] = {
@@ -11362,7 +11372,7 @@ const navigateBack = useCallback(() => {
 
         setSelectedLineItemIds(new Set());
         showTransientNotification('success', `Đã đổi thành công ${replacements.length} sản phẩm.`);
-    }, [buildOrderItemsFromSearchEntry, showTransientNotification]);
+    }, [isEdit, showTransientNotification]);
 
     const applyBulkCategoryGroupReplacements = useCallback((previewRows) => {
         const replacements = (Array.isArray(previewRows) ? previewRows : [])
@@ -11402,7 +11412,7 @@ const navigateBack = useCallback(() => {
                 enrichedProduct.parent_product_id = parentId;
             }
 
-            const addition = buildOrderItemsFromSearchEntry(enrichedProduct)[0];
+            const addition = buildOrderItemsFromSearchEntry(enrichedProduct, !isEdit)[0];
             if (!addition) return;
 
             const replacementItem = createOrderLineItem({
@@ -11445,7 +11455,7 @@ const navigateBack = useCallback(() => {
         });
         setSelectedLineItemIds(new Set());
         showTransientNotification('success', `Đã đổi nhóm ${undoItems.length} sản phẩm và giữ nguyên giá chốt.`);
-    }, [buildOrderItemsFromSearchEntry, formData.items, showTransientNotification]);
+    }, [formData.items, isEdit, showTransientNotification]);
 
     const selectedOrderLineItems = useMemo(
         () => formData.items.filter((item) => selectedLineItemIds.has(normalizeCanvasText(item?.line_id))),
@@ -11831,7 +11841,7 @@ const navigateBack = useCallback(() => {
 
         try {
             const additions = readyItems.flatMap((item) => (
-                buildOrderItemsFromSearchEntry(item.selected_entry).map((addition) => ({
+                buildOrderItemsFromSearchEntry(item.selected_entry, !isEdit).map((addition) => ({
                     ...addition,
                     quantity: normalizeOrderLineQuantity(addition?.quantity ?? 1) * normalizeOrderLineQuantity(item.quantity),
                 }))
@@ -11865,7 +11875,7 @@ const navigateBack = useCallback(() => {
         } finally {
             setOrderAiApplying(false);
         }
-    }, [orderAiPreview, showTransientNotification]);
+    }, [isEdit, orderAiPreview, showTransientNotification]);
 
     const buildReplacementDeclarationSearchParams = useCallback((term = '') => {
         const params = {
@@ -14892,7 +14902,9 @@ const navigateBack = useCallback(() => {
 
             setOrderKind(isDuplicating ? requestedOrderKind : nextOrderKind);
             setRegionType(order.district ? 'old' : 'new');
-            const shouldUseCurrentProductCost = isDuplicating && requestedOrderKind === MAIN_ORDER_KIND;
+            const resolveLoadedCostPrice = (item) => isDuplicating
+                ? resolveExpectedProductCostPrice(item?.product || item, item?.cost_price ?? 0)
+                : resolveOrderItemCostPrice(item);
             const mappedItems = order.items?.map(item => ({
                 product_id: item.product_id,
                 actual_product_id: !isDuplicating && hasActualOrderProductOverride(item) ? item.actual_product_id : null,
@@ -14905,7 +14917,7 @@ const navigateBack = useCallback(() => {
                 unit_name: resolveOrderUnitLabel(item, item?.product),
                 quantity: parseMoneyNumber(item.quantity, 0) || 0,
                 price: parseMoneyNumber(item.price, 0) || 0,
-                cost_price: resolveOrderItemCostPrice(item, shouldUseCurrentProductCost)
+                cost_price: resolveLoadedCostPrice(item)
             })) || [];
             const normalizedMappedItems = order.items?.map((item, index) => createOrderLineItem({
                 line_id: item?.id ? `saved-${item.id}` : `saved-${Number(item?.product_id) || 0}-${index + 1}`,
@@ -14934,11 +14946,13 @@ const navigateBack = useCallback(() => {
                 sort_order: Number(item.sort_order) || index + 1,
                 quantity: parseMoneyNumber(item.quantity, 0) || 0,
                 price: parseMoneyNumber(item.price, 0) || 0,
-                cost_price: resolveOrderItemCostPrice(item, shouldUseCurrentProductCost),
-                base_cost_price: resolveRoundedImportCostValue(
-                    item?.ordered_current_cost_price,
-                    item?.product?.cost_price ?? item?.product?.expected_cost ?? item?.cost_price ?? 0
-                ),
+                cost_price: resolveLoadedCostPrice(item),
+                base_cost_price: isDuplicating
+                    ? resolveLoadedCostPrice(item)
+                    : resolveRoundedImportCostValue(
+                        item?.ordered_current_cost_price,
+                        item?.product?.cost_price ?? item?.product?.expected_cost ?? item?.cost_price ?? 0
+                    ),
                 options: item.options || {},
                 category_id: item.product?.category_id,
                 profit_center_id: item.product?.profit_center_id || item.product?.parent_configurable?.profit_center_id,
@@ -14996,11 +15010,13 @@ const navigateBack = useCallback(() => {
                     sort_order: Number(item.sort_order) || index + 1,
                     quantity: parseMoneyNumber(item.quantity, 0) || 0,
                     price: parseMoneyNumber(item.price, 0) || 0,
-                    cost_price: resolveOrderItemCostPrice(item, shouldUseCurrentProductCost),
-                    base_cost_price: resolveRoundedImportCostValue(
-                        item?.ordered_current_cost_price,
-                        item?.product?.cost_price ?? item?.product?.expected_cost ?? item?.cost_price ?? 0
-                    ),
+                    cost_price: resolveLoadedCostPrice(item),
+                    base_cost_price: isDuplicating
+                        ? resolveLoadedCostPrice(item)
+                        : resolveRoundedImportCostValue(
+                            item?.ordered_current_cost_price,
+                            item?.product?.cost_price ?? item?.product?.expected_cost ?? item?.cost_price ?? 0
+                        ),
                     options: item.options || {},
                     category_id: item.product?.category_id,
                     profit_center_id: item.product?.profit_center_id || item.product?.parent_configurable?.profit_center_id,
@@ -15136,7 +15152,7 @@ const navigateBack = useCallback(() => {
                 sku: item.sku || item.product_sku || 'N/A',
                 quantity: normalizeOrderLineQuantity(item.quantity),
                 price: Number(item.price) || 0,
-                cost_price: resolveProductCostPrice(item),
+                cost_price: resolveExpectedProductCostPrice(item),
                 options: item.options || {}
             }));
             const normalizedDraftItems = (draft.items || []).map((item, index) => createOrderLineItem({
@@ -15149,8 +15165,8 @@ const navigateBack = useCallback(() => {
                 unit_name: resolveOrderUnitLabel(item, item?.product),
                 quantity: normalizeOrderLineQuantity(item.quantity),
                 price: Number(item.price) || 0,
-                cost_price: resolveProductCostPrice(item),
-                base_cost_price: resolveProductCostPrice(item),
+                cost_price: resolveExpectedProductCostPrice(item),
+                base_cost_price: resolveExpectedProductCostPrice(item),
                 computed_stock: item.computed_stock,
                 pending_export_quantity: item.pending_export_quantity,
                 available_to_sell: item.available_to_sell,
@@ -15602,7 +15618,7 @@ const navigateBack = useCallback(() => {
         detectAdministrativeAddress(e.target.value);
     };
     const appendProductToOrder = useCallback((product, options = {}) => {
-        const itemsToAppend = buildOrderItemsFromSearchEntry(product);
+        const itemsToAppend = buildOrderItemsFromSearchEntry(product, !isEdit);
         if (itemsToAppend.length === 0) return;
         const entryKind = String(product?.entry_kind || SEARCH_ENTRY_PRODUCT);
 
@@ -15629,7 +15645,7 @@ const navigateBack = useCallback(() => {
         });
 
         setShowSearchHistory(false);
-    }, [pushSearchHistory, searchTerm]);
+    }, [isEdit, pushSearchHistory, searchTerm]);
 
     const addProductById = useCallback((product) => {
         if (!product) return;

@@ -5813,6 +5813,7 @@ const OrderList = () => {
     const [vtpTrackingImportOpen, setVtpTrackingImportOpen] = useState(false);
     const [vtpExporting, setVtpExporting] = useState(false);
     const [vtpGoodsName, setVtpGoodsName] = useState('Gốm sứ dễ vỡ');
+    const [vtpReinforceGoods, setVtpReinforceGoods] = useState(true);
     const [printConfirmState, setPrintConfirmState] = useState({
         open: false,
         ids: [],
@@ -7644,7 +7645,7 @@ const OrderList = () => {
         const goodsName = vtpGoodsName.trim() || 'Gốm sứ dễ vỡ';
         try {
             setVtpExporting(true);
-            const response = await orderApi.exportViettelPost(ids, goodsName);
+            const response = await orderApi.exportViettelPost(ids, goodsName, vtpReinforceGoods);
             const blob = new Blob([response.data], {
                 type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             });
@@ -9185,6 +9186,19 @@ const OrderList = () => {
                                                         autoFocus
                                                     />
                                                     <p className="mt-1.5 text-[11px] text-primary/40">Tên này sẽ được điền vào cột "Tên hàng hóa" cho tất cả đơn trong file xuất ra.</p>
+                                                    <label className="mt-4 flex items-start gap-2.5 cursor-pointer text-[13px] text-primary">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={vtpReinforceGoods}
+                                                            onChange={(e) => setVtpReinforceGoods(e.target.checked)}
+                                                            disabled={vtpExporting}
+                                                            className="mt-0.5 h-4 w-4 accent-violet-600"
+                                                        />
+                                                        <span>
+                                                            <strong>Gia cố hàng hóa</strong>
+                                                            <span className="block text-[11px] text-primary/50">Thêm mã GGC vào dịch vụ cộng thêm của tất cả đơn được chọn.</span>
+                                                        </span>
+                                                    </label>
                                                 </div>
 
                                                 {/* Footer */}

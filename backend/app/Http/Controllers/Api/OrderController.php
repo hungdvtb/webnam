@@ -8470,9 +8470,10 @@ class OrderController extends Controller
     public function exportViettelPost(Request $request)
     {
         $validated = $request->validate([
-            'ids'        => 'required|array|min:1',
-            'ids.*'      => 'integer',
-            'goods_name' => 'required|string|max:255',
+            'ids'             => 'required|array|min:1',
+            'ids.*'           => 'integer',
+            'goods_name'      => 'required|string|max:255',
+            'reinforce_goods' => 'sometimes|boolean',
         ]);
 
         $ids = collect($validated['ids'])
@@ -8508,7 +8509,7 @@ class OrderController extends Controller
         $filename   = 'VTP_don_hang_' . now()->format('d_m_Y_His') . '.xlsx';
         $outputPath = $tmpDir . DIRECTORY_SEPARATOR . $filename;
 
-        $exportService->export($orders, $validated['goods_name'], $outputPath);
+        $exportService->export($orders, $validated['goods_name'], $outputPath, (bool) ($validated['reinforce_goods'] ?? false));
 
         // Update order statuses to 'dispatched'
         DB::transaction(function () use ($orders) {

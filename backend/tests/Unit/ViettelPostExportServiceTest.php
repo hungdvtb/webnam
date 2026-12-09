@@ -104,6 +104,52 @@ class ViettelPostExportServiceTest extends TestCase
         }
     }
 
+    public function test_export_includes_reinforcement_without_removing_exchange_service(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'vtp-export-services-');
+        if ($path === false) {
+            throw new RuntimeException('Unable to create temporary file.');
+        }
+
+        $xlsxPath = $path . '.xlsx';
+        @unlink($path);
+
+        try {
+            $standardOrder = new Order([
+                'order_number' => 'DH003',
+                'order_type' => Order::TYPE_STANDARD,
+            ]);
+            $exchangeOrder = new class (['order_number' => 'DH004', 'order_type' => Order::TYPE_EXCHANGE_RETURN]) extends Order {
+                public function supplementItems()
+                {
+                    return new class {
+                        public function exists(): bool
+                        {
+                            return true;
+                        }
+                    };
+                }
+            };
+
+            $service = new ViettelPostExportService(new SimpleXlsxService());
+            $orders = new Collection([$standardOrder, $exchangeOrder]);
+
+            $service->export($orders, 'gom su', $xlsxPath, true);
+            [$worksheetXml] = $this->readWorkbookParts($xlsxPath);
+            $cells = $this->worksheetCells($worksheetXml);
+            $this->assertSame('GGC', $cells['N7']['value']);
+            $this->assertSame('GGDH,GGC', $cells['N8']['value']);
+
+            $service->export($orders, 'gom su', $xlsxPath, false);
+            [$worksheetXml] = $this->readWorkbookParts($xlsxPath);
+            $cells = $this->worksheetCells($worksheetXml);
+            $this->assertSame('', $cells['N7']['value']);
+            $this->assertSame('GGDH', $cells['N8']['value']);
+        } finally {
+            @unlink($xlsxPath);
+        }
+    }
+
     /**
      * @return array{0: string, 1: string}
      */
@@ -149,7 +195,7 @@ class ViettelPostExportServiceTest extends TestCase
             $cells[$cellRef] = [
                 'type' => $cellNode->getAttribute('t'),
                 'style' => $cellNode->getAttribute('s'),
-                'value' => (string) $xpath->evaluate('string(./main:v)', $cellNode),
+                'value' => (string) $xpath->evaluate('string(./main:v | ./main:is/main:t)', $cellNode),
             ];
         }
 

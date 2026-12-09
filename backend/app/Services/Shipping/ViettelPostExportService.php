@@ -66,8 +66,9 @@ class ViettelPostExportService
      * @param  Collection<Order>  $orders
      * @param  string  $goodsName  The goods description to put in "Tên hàng hóa"
      * @param  string  $outputPath Full path of output file
+     * @param  bool  $reinforceGoods  Add the GGC service to every exported order
      */
-    public function export(Collection $orders, string $goodsName, string $outputPath): void
+    public function export(Collection $orders, string $goodsName, string $outputPath, bool $reinforceGoods = false): void
     {
         $rows = [];
 
@@ -92,6 +93,10 @@ class ViettelPostExportService
             $isExchange = $order->getNormalizedOrderType() === Order::TYPE_EXCHANGE_RETURN
                 && $order->supplementItems()->exists();
             $codAmount = (int) round($order->shippingCodAmount());
+            $additionalServices = array_filter([
+                $isExchange ? 'GGDH' : null,
+                $reinforceGoods ? 'GGC' : null,
+            ]);
 
             $rows[] = [
                 $stt++,                              // STT
@@ -107,7 +112,7 @@ class ViettelPostExportService
                 'Bưu kiện',                          // Loại hàng hóa - Mặc định là bưu kiện
                 '',                                  // Tính chất đặc biệt
                 'VBK',                               // Dịch vụ code (VBK = Tiêu chuẩn)
-                $isExchange ? 'GGDH' : '',            // Dịch vụ cộng thêm (GGDH = Đổi hàng)
+                implode(',', $additionalServices),   // Dịch vụ cộng thêm (GGDH = Đổi hàng, GGC = Gia cố hàng hóa)
                 '',                                  // Thu tiền xem hàng
                 '',                                  // Dài - user fills
                 '',                                  // Rộng - user fills

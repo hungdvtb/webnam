@@ -32,6 +32,7 @@ const formatDateString = (dateStr) => {
 const GOODS_DEBT_TYPE = 'goods_debt';
 const WORKSHOP_DEPOSIT_TYPE = 'workshop_deposit';
 const WORKSHOP_RETURN_TYPE = 'workshop_goods_return';
+const WORKSHOP_RETURN_TYPES = [WORKSHOP_RETURN_TYPE, 'deposit_refund'];
 const LEGACY_WORKSHOP_TYPES = ['deposit_opening', 'deposit_paid', 'deposit_refund'];
 const WORKSHOP_TYPES = [WORKSHOP_DEPOSIT_TYPE, WORKSHOP_RETURN_TYPE, ...LEGACY_WORKSHOP_TYPES];
 const NEW_GOODS_DEBT_SUBJECT_VALUE = '__new_goods_debt_subject__';
@@ -579,7 +580,7 @@ export default function DebtManagement() {
                                                 {tx.type === 'pay_principal' && !WORKSHOP_TYPES.includes(tx.entry_type) && <span className="text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded-[4px] border border-blue-100 uppercase text-[10px] tracking-wider">Trả nợ gốc</span>}
                                                 {tx.type === 'pay_interest' && <span className="text-green-600 font-bold bg-green-50 px-2 py-0.5 rounded-[4px] border border-green-100 uppercase text-[10px] tracking-wider">Trả tiền lãi</span>}
                                                 {[WORKSHOP_DEPOSIT_TYPE, 'deposit_opening', 'deposit_paid'].includes(tx.entry_type) && <span className="text-teal-700 font-bold bg-teal-50 px-2 py-0.5 rounded-[4px] border border-teal-100 uppercase text-[10px] tracking-wider">Cọc cho xưởng</span>}
-                                                {[WORKSHOP_RETURN_TYPE, 'deposit_refund'].includes(tx.entry_type) && <span className="text-teal-700 font-bold bg-teal-50 px-2 py-0.5 rounded-[4px] border border-teal-100 uppercase text-[10px] tracking-wider">{tx.entry_type === WORKSHOP_RETURN_TYPE ? 'Xưởng trả hàng' : 'Xưởng hoàn cọc'}</span>}
+                                                {WORKSHOP_RETURN_TYPES.includes(tx.entry_type) && <span className="text-teal-700 font-bold bg-teal-50 px-2 py-0.5 rounded-[4px] border border-teal-100 uppercase text-[10px] tracking-wider">{tx.entry_type === WORKSHOP_RETURN_TYPE ? 'Xưởng trả hàng' : 'Xưởng hoàn cọc'}</span>}
                                                 {tx.fin_transaction_id && <div className="text-[10px] text-gray-400 flex items-center gap-1 mt-1 font-medium"><span className="material-symbols-outlined text-[12px]">sync_alt</span> Đã tạo phiếu quỹ</div>}
                                                 {(isGoodsDebtTransaction(tx) || [WORKSHOP_RETURN_TYPE, 'deposit_opening'].includes(tx.entry_type)) && <div className="text-[10px] text-amber-600 flex items-center gap-1 mt-1 font-medium"><span className="material-symbols-outlined text-[12px]">block</span> Không vào quỹ</div>}
                                             </td>
@@ -596,13 +597,13 @@ export default function DebtManagement() {
                                             <td className="py-3 px-4 text-[14px] font-bold text-right border-r border-gray-50 text-green-600">
                                                 {tx.type === 'pay_interest' ? formatCurrency(tx.amount) : '-'}
                                             </td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right border-r border-gray-50 text-teal-700">
-                                                {WORKSHOP_TYPES.includes(tx.entry_type) ? `${[WORKSHOP_RETURN_TYPE, 'deposit_refund'].includes(tx.entry_type) ? '-' : '+'}${formatCurrency(tx.amount)}` : '-'}
+                                            <td className={`py-3 px-4 text-[14px] font-bold text-right border-r border-gray-50 ${WORKSHOP_RETURN_TYPES.includes(tx.entry_type) ? 'text-red-600' : 'text-teal-700'}`}>
+                                                {WORKSHOP_TYPES.includes(tx.entry_type) ? `${WORKSHOP_RETURN_TYPES.includes(tx.entry_type) ? '-' : '+'}${formatCurrency(tx.amount)}` : '-'}
                                             </td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right bg-gray-50/40 text-gray-900 font-numeric">
+                                            <td className={`py-3 px-4 text-[14px] font-bold text-right bg-gray-50/40 font-numeric ${Number(tx.running_balance) < 0 ? 'text-red-600' : 'text-gray-900'}`}>
                                                 {formatCurrency(tx.running_balance)}
                                             </td>
-                                            <td className="py-3 px-4 text-[14px] font-bold text-right bg-teal-50/40 text-teal-700 font-numeric">{formatCurrency(tx.workshop_balance)}</td>
+                                            <td className={`py-3 px-4 text-[14px] font-bold text-right bg-teal-50/40 font-numeric ${Number(tx.workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(tx.workshop_balance)}</td>
                                             <td className="py-3 px-1 text-center">
                                                 <div className="flex items-center justify-center gap-1 opacity-70 group-hover:opacity-100 transition-all">
                                                     <button

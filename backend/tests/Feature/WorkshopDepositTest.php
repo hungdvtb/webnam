@@ -47,14 +47,26 @@ class WorkshopDepositTest extends TestCase
         $this->assertSame(15000000.0, (float) $assets->json('data.summary.debt_payable'));
     }
 
-    public function test_workshop_cannot_return_more_than_the_deposit_or_delete_a_used_deposit(): void
+    public function test_workshop_balance_can_go_negative_when_returns_exceed_deposit(): void
     {
         [$account, $workshop, $cash] = $this->makeWorkshop();
-        $deposit = $this->record($account, $workshop, 'workshop_deposit', 'pay_principal', 50000000, '2026-11-29 09:00:00', $cash->id)->assertOk();
 
-        $this->record($account, $workshop, 'workshop_goods_return', 'borrow', 50000001, '2026-11-29 10:00:00')->assertStatus(422);
-        $this->record($account, $workshop, 'workshop_goods_return', 'borrow', 10000000, '2026-11-28 10:00:00')->assertStatus(422);
-        $this->record($account, $workshop, 'workshop_goods_return', 'borrow', 30000000, '2026-11-29 10:00:00')->assertOk();
+        $this->record($account, $workshop, 'workshop_goods_return', 'borrow', 60000000, '2026-11-28 10:00:00')->assertOk();
+        $this->assertBalances($account, 15000000, -60000000);
+
+        $deposit = $this->record($account, $workshop, 'workshop_deposit', 'pay_principal', 50000000, '2026-11-29 09:00:00', $cash->id)->assertOk();
+        $this->assertBalances($account, 15000000, -10000000);
+
+        $history = $this->withHeaders($this->headers($account))
+            ->getJson("/api/finance/debts/transactions/{$workshop->id}")
+            ->assertOk();
+        $this->assertSame(-60000000.0, (float) $history->json('data.1.workshop_balance'));
+        $this->assertSame(-10000000.0, (float) $history->json('data.0.workshop_balance'));
+
+        $assets = $this->withHeaders($this->headers($account))
+            ->getJson('/api/finance/funds/asset-summary')
+            ->assertOk();
+        $this->assertSame(-10000000.0, (float) $assets->json('data.summary.workshop_receivable'));
 
         $this->withHeaders($this->headers($account))
             ->postJson('/api/finance/debts/transactions', [
@@ -66,13 +78,45 @@ class WorkshopDepositTest extends TestCase
                 'amount' => 20000000,
                 'fin_account_id' => $cash->id,
             ])
-            ->assertStatus(422);
+            ->assertOk();
+        $this->assertBalances($account, 15000000, -40000000);
 
         $this->withHeaders($this->headers($account))
             ->deleteJson('/api/finance/debts/transactions/'.$deposit->json('data.id'))
-            ->assertStatus(422);
-        $this->assertBalances($account, 15000000, 20000000);
-        $this->assertSame(10000000.0, (float) $cash->fresh()->balance);
+            ->assertOk();
+        $this->assertBalances($account, 15000000, -60000000);
+        $this->assertSame(60000000.0, (float) $cash->fresh()->balance);
+        $this->assertSame(0, FinTransaction::query()->where('account_id', $account->id)->count());
+    }
+
+    public function test_goods_debt_can_be_corrected_to_workshop_return_beyond_deposit(): void
+    {
+        [$account, $workshop] = $this->makeWorkshop();
+        $this->record($account, $workshop, 'deposit_opening', 'pay_principal', 10000000, '2026-11-29 09:00:00')->assertOk();
+
+        $goodsDebt = $this->withHeaders($this->headers($account))
+            ->postJson('/api/finance/debts/transactions', [
+                'debt_subject_id' => $workshop->id,
+                'transaction_date' => '2026-11-29 10:00:00',
+                'type' => 'borrow',
+                'amount' => 20000000,
+                'skip_finance_transaction' => true,
+            ])->assertOk();
+        $this->assertBalances($account, 35000000, 10000000);
+
+        $this->withHeaders($this->headers($account))
+            ->postJson('/api/finance/debts/transactions', [
+                'id' => $goodsDebt->json('data.id'),
+                'debt_subject_id' => $workshop->id,
+                'transaction_date' => '2026-11-29 10:00:00',
+                'type' => 'borrow',
+                'entry_type' => 'workshop_goods_return',
+                'amount' => 20000000,
+                'skip_finance_transaction' => true,
+            ])->assertOk();
+
+        $this->assertBalances($account, 15000000, -10000000);
+        $this->assertSame(0, FinTransaction::query()->where('account_id', $account->id)->count());
     }
 
     public function test_existing_historical_deposit_remains_a_workshop_receivable(): void

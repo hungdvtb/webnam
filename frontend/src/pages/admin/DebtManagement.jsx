@@ -301,7 +301,7 @@ export default function DebtManagement() {
                     </div>
                     <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm w-[190px]">
                         <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Xưởng còn nợ tôi</p>
-                        <h3 className="text-[16px] font-bold text-teal-700 truncate">{formatCurrency(summary.total_workshop_balance)}</h3>
+                        <h3 className={`text-[16px] font-bold truncate ${Number(summary.total_workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(summary.total_workshop_balance)}</h3>
                     </div>
                     <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm w-[220px]">
                         <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tiền lãi trả hàng tháng</p>
@@ -347,9 +347,9 @@ export default function DebtManagement() {
                                         <span className="text-gray-400">Dư nợ:</span>
                                         <span className="font-bold text-gray-700">{formatCurrency(sub.remaining_debt)}</span>
                                     </div>
-                                    {Number(sub.workshop_balance) > 0 && <div className="flex justify-between text-[12px]">
-                                        <span className="text-teal-700">Xưởng nợ tôi:</span>
-                                        <span className="font-bold text-teal-700">{formatCurrency(sub.workshop_balance)}</span>
+                                    {Number(sub.workshop_balance) !== 0 && <div className={`flex justify-between text-[12px] ${Number(sub.workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`} title="Số âm nghĩa là tôi đang nợ xưởng">
+                                        <span>Xưởng nợ tôi:</span>
+                                        <span className="font-bold">{formatCurrency(sub.workshop_balance)}</span>
                                     </div>}
                                     <div className="flex justify-between text-[11px]">
                                         <span className="text-gray-400">Lãi:</span>
@@ -711,7 +711,7 @@ export default function DebtManagement() {
                                 </div>
                                 <div className="bg-teal-50 p-5 rounded-2xl border border-teal-100 text-center">
                                     <p className="text-[11px] font-bold text-teal-700/70 uppercase tracking-widest mb-1.5">Xưởng còn nợ tôi</p>
-                                    <h2 className="text-[24px] font-black text-teal-700 tracking-tight">{formatCurrency(summary.total_workshop_balance)}</h2>
+                                    <h2 className={`text-[24px] font-black tracking-tight ${Number(summary.total_workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(summary.total_workshop_balance)}</h2>
                                 </div>
                             </div>
 
@@ -731,14 +731,14 @@ export default function DebtManagement() {
                                             <td className="py-4 px-4 text-[13px] font-bold text-gray-800">{sub.name}</td>
                                             <td className="py-4 px-4 text-[13px] text-right font-medium text-gray-500">{sub.interest_rate_percent}%/tháng</td>
                                             <td className="py-4 px-4 text-[14px] text-right font-bold text-red-600 font-numeric">{formatCurrency(sub.remaining_debt)}</td>
-                                            <td className="py-4 px-4 text-[14px] text-right font-bold text-teal-700 font-numeric">{formatCurrency(sub.workshop_balance)}</td>
+                                            <td className={`py-4 px-4 text-[14px] text-right font-bold font-numeric ${Number(sub.workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(sub.workshop_balance)}</td>
                                             <td className="py-4 px-4 text-[14px] text-right font-bold text-orange-500 font-numeric">{formatCurrency(sub.monthly_interest)}</td>
                                         </tr>
                                     ))}
                                     <tr className="bg-gray-50/80">
                                         <td colSpan="2" className="py-5 px-4 text-[13px] font-black text-gray-900 uppercase">TỔNG CỘNG HÀNG THÁNG</td>
                                         <td className="py-5 px-4 text-[18px] text-right font-black text-red-700 border-t-2 border-red-200 font-numeric">{formatCurrency(summary.total_debt)}</td>
-                                        <td className="py-5 px-4 text-[18px] text-right font-black text-teal-700 border-t-2 border-teal-200 font-numeric">{formatCurrency(summary.total_workshop_balance)}</td>
+                                        <td className={`py-5 px-4 text-[18px] text-right font-black border-t-2 border-teal-200 font-numeric ${Number(summary.total_workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(summary.total_workshop_balance)}</td>
                                         <td className="py-5 px-4 text-[18px] text-right font-black text-orange-700 border-t-2 border-orange-200 font-numeric">{formatCurrency(summary.total_monthly_interest)}</td>
                                     </tr>
                                 </tbody>

@@ -410,7 +410,7 @@ export default function AssetSummary() {
                                 </thead>
                                 <tbody>
                                     {rows.map((row) => {
-                                        const tone = assetRowToneMap[row.type] || assetRowToneMap.plus;
+                                        const tone = Number(row.amount) < 0 ? assetRowToneMap.minus : (assetRowToneMap[row.type] || assetRowToneMap.plus);
                                         const sourceTone = assetSourceToneMap[row.source] || assetSourceToneMap.auto;
 
                                         return (
@@ -430,7 +430,7 @@ export default function AssetSummary() {
                                                     </span>
                                                 </td>
                                                 <td className={`px-3 text-right align-middle text-[15px] font-extrabold ${tone.amount}`}>
-                                                    {tone.sign}{formatCurrency(row.amount)}
+                                                    {tone.sign}{formatCurrency(Math.abs(Number(row.amount)))}
                                                 </td>
                                                 <td className="px-4 align-middle">
                                                     {row.key === 'pending_orders' ? renderPendingOrdersNote() : (
@@ -458,7 +458,7 @@ export default function AssetSummary() {
 
                         <div className="space-y-2 p-3 lg:hidden">
                             {rows.map((row) => {
-                                const tone = assetRowToneMap[row.type] || assetRowToneMap.plus;
+                                const tone = Number(row.amount) < 0 ? assetRowToneMap.minus : (assetRowToneMap[row.type] || assetRowToneMap.plus);
                                 const sourceTone = assetSourceToneMap[row.source] || assetSourceToneMap.auto;
 
                                 return (
@@ -471,7 +471,7 @@ export default function AssetSummary() {
                                                     : <p className="mt-1 line-clamp-2 text-[12px] text-gray-500">{getAssetRowNote(row)}</p>}
                                             </div>
                                             <p className={`shrink-0 text-right text-[14px] font-extrabold ${tone.amount}`}>
-                                                {tone.sign}{formatCurrency(row.amount)}
+                                                {tone.sign}{formatCurrency(Math.abs(Number(row.amount)))}
                                             </p>
                                         </div>
                                         <div className="mt-2 flex items-center gap-2">

@@ -41,7 +41,7 @@ class DebtController extends Controller
                 'interest_rate_percent' => (float) $subject->interest_rate_percent,
                 'initial_debt' => (float) $subject->initial_debt,
                 'remaining_debt' => $remainingDebt,
-                'workshop_balance' => max(0, (float) $workshopBalance),
+                'workshop_balance' => (float) $workshopBalance,
                 'monthly_interest' => $monthlyInterest,
                 'total_interest_paid' => $totalInterestPaid,
             ];
@@ -198,7 +198,6 @@ class DebtController extends Controller
             ];
 
             $oldFundAccountId = null;
-            $oldSubjectId = null;
             $debtTransaction = null;
             $finTransaction = null;
 
@@ -207,7 +206,6 @@ class DebtController extends Controller
                     ->where('account_id', $accountId)
                     ->findOrFail($request->id);
                 $oldFundAccountId = $debtTransaction->fin_account_id;
-                $oldSubjectId = $debtTransaction->debt_subject_id;
 
                 if ($debtTransaction->fin_transaction_id) {
                     $finTransaction = FinTransaction::query()
@@ -302,14 +300,6 @@ class DebtController extends Controller
                 $debtTransaction = DebtTransaction::create($data);
             }
 
-            foreach (array_unique([$debtTransaction->debt_subject_id, $oldSubjectId]) as $subjectId) {
-                if ($subjectId && !$this->hasValidWorkshopBalance($accountId, (int) $subjectId)) {
-                    DB::rollBack();
-
-                    return response()->json(['status' => 'error', 'message' => 'Giá trị hàng xưởng trả vượt số tiền cọc còn lại.'], 422);
-                }
-            }
-
             foreach (array_unique([$skipFinanceTransaction ? null : $request->fin_account_id, $oldFundAccountId]) as $fundAccountId) {
                 if ($fundAccountId) {
                     app(FundController::class)->recomputeAccountBalance((int) $fundAccountId, $accountId);
@@ -333,11 +323,6 @@ class DebtController extends Controller
             ->where('account_id', $accountId)
             ->findOrFail($id);
 
-        if (in_array($transaction->entry_type, self::WORKSHOP_DEPOSITS, true)
-            && !$this->hasValidWorkshopBalance($accountId, (int) $transaction->debt_subject_id, $transaction->id)) {
-            return response()->json(['status' => 'error', 'message' => 'Không thể xóa cọc khi xưởng đã trả hàng từ khoản này.'], 422);
-        }
-
         if ($transaction->fin_transaction_id) {
             $finTransaction = FinTransaction::query()
                 ->where('account_id', $accountId)
@@ -359,30 +344,6 @@ class DebtController extends Controller
     {
         return in_array($entryType, self::WORKSHOP_DEPOSITS, true)
             || in_array($entryType, self::WORKSHOP_RETURNS, true);
-    }
-
-    private function hasValidWorkshopBalance(int $accountId, int $subjectId, ?int $exceptId = null): bool
-    {
-        $transactions = DebtTransaction::query()
-            ->where('account_id', $accountId)
-            ->where('debt_subject_id', $subjectId)
-            ->whereIn('entry_type', [...self::WORKSHOP_DEPOSITS, ...self::WORKSHOP_RETURNS])
-            ->when($exceptId, fn ($query) => $query->where('id', '!=', $exceptId))
-            ->orderBy('transaction_date')
-            ->orderBy('id')
-            ->get(['entry_type', 'amount']);
-
-        $balance = 0;
-        foreach ($transactions as $transaction) {
-            $balance += in_array($transaction->entry_type, self::WORKSHOP_DEPOSITS, true)
-                ? (float) $transaction->amount
-                : -(float) $transaction->amount;
-            if ($balance < -0.005) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private function accountId(Request $request): int

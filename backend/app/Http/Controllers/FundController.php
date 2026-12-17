@@ -1059,10 +1059,10 @@ class FundController extends Controller
 
             return max(0, (float) ($subject->initial_debt ?? 0) + (float) $borrowSum - (float) $payPrincipalSum);
         });
-        $workshopReceivable = $subjects->sum(fn (DebtSubject $subject) => max(0,
+        $workshopReceivable = $subjects->sum(fn (DebtSubject $subject) =>
             (float) $subject->transactions->whereIn('entry_type', $depositTypes)->sum('amount')
             - (float) $subject->transactions->whereIn('entry_type', $returnTypes)->sum('amount')
-        ));
+        );
 
         return [
             'payable' => round(max(0, (float) $payable), 2),

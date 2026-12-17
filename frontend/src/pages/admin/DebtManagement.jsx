@@ -416,7 +416,7 @@ export default function DebtManagement() {
                                                     ...newTx,
                                                     type,
                                                     entry_type: null,
-                                                    amount: '',
+                                                    amount: newTx.id ? newTx.amount : '',
                                                     fin_account_id: [GOODS_DEBT_TYPE, WORKSHOP_RETURN_TYPE, 'deposit_opening'].includes(type) ? '' : newTx.fin_account_id,
                                                     debt_subject_id: type === GOODS_DEBT_TYPE ? newTx.debt_subject_id : '',
                                                     new_subject_name: type === GOODS_DEBT_TYPE ? newTx.new_subject_name : ''

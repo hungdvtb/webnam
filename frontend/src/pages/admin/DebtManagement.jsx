@@ -265,6 +265,12 @@ export default function DebtManagement() {
         if (balance < 0) totals.iOwe += Math.abs(balance);
         return totals;
     }, { owedToMe: 0, iOwe: 0 });
+    const workshopNetBalance = getWorkshopBalanceDisplay(summary.total_workshop_balance);
+    const workshopNetCardColor = Number(summary.total_workshop_balance) > 0
+        ? 'bg-teal-50 border-teal-100'
+        : Number(summary.total_workshop_balance) < 0
+            ? 'bg-red-50 border-red-100'
+            : 'bg-white border-gray-100';
     const isEditingTransaction = Boolean(newTx.id);
     const isGoodsDebtForm = newTx.type === GOODS_DEBT_TYPE;
     const isWorkshopForm = WORKSHOP_TYPES.includes(newTx.type);
@@ -309,18 +315,14 @@ export default function DebtManagement() {
             {/* Top Row: Summary + Creditors */}
             <div className="flex flex-col lg:flex-row gap-4 mb-6 items-stretch">
                 {/* Global Stats Group */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full lg:w-auto lg:shrink-0">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 w-full lg:w-auto lg:shrink-0">
                     <div className="min-w-0 lg:w-[190px] bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
                         <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tổng dư nợ hiện tại</p>
                         <h3 className="text-[16px] font-bold text-red-600 truncate">{formatCurrency(summary.total_debt)}</h3>
                     </div>
-                    <div className="min-w-0 lg:w-[160px] bg-teal-50 p-4 rounded-xl border border-teal-100 shadow-sm">
-                        <p className="text-[11px] font-bold text-teal-700 uppercase tracking-widest mb-1">Xưởng nợ tôi</p>
-                        <h3 className="text-[16px] font-bold text-teal-700 truncate">{formatCurrency(workshopTotals.owedToMe)}</h3>
-                    </div>
-                    <div className="min-w-0 lg:w-[160px] bg-red-50 p-4 rounded-xl border border-red-100 shadow-sm">
-                        <p className="text-[11px] font-bold text-red-600 uppercase tracking-widest mb-1">Tôi nợ xưởng</p>
-                        <h3 className="text-[16px] font-bold text-red-600 truncate">{formatCurrency(workshopTotals.iOwe)}</h3>
+                    <div className={`min-w-0 lg:w-[190px] p-4 rounded-xl border shadow-sm ${workshopNetCardColor}`}>
+                        <p className={`text-[11px] font-bold uppercase tracking-widest mb-1 ${workshopNetBalance.color}`}>{workshopNetBalance.label}</p>
+                        <h3 className={`text-[16px] font-bold truncate ${workshopNetBalance.color}`}>{workshopNetBalance.amount}</h3>
                     </div>
                     <div className="min-w-0 lg:w-[190px] bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
                         <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tiền lãi trả hàng tháng</p>

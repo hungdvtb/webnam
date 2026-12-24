@@ -5,6 +5,15 @@ const formatCurrency = (val) => {
     return Math.round(Number(val) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") + 'đ';
 };
 
+const getWorkshopBalanceDisplay = (value) => {
+    const balance = Number(value) || 0;
+    return {
+        label: balance > 0 ? 'Xưởng nợ tôi' : balance < 0 ? 'Tôi nợ xưởng' : 'Đã cân đối',
+        amount: formatCurrency(Math.abs(balance)),
+        color: balance > 0 ? 'text-teal-700' : balance < 0 ? 'text-red-600' : 'text-gray-500'
+    };
+};
+
 const getCurrentDateTime = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -250,6 +259,12 @@ export default function DebtManagement() {
     };
 
     const activeSubject = subjects.find(s => s.id === activeSubjectId);
+    const workshopTotals = subjects.reduce((totals, sub) => {
+        const balance = Number(sub.workshop_balance) || 0;
+        if (balance > 0) totals.owedToMe += balance;
+        if (balance < 0) totals.iOwe += Math.abs(balance);
+        return totals;
+    }, { owedToMe: 0, iOwe: 0 });
     const isEditingTransaction = Boolean(newTx.id);
     const isGoodsDebtForm = newTx.type === GOODS_DEBT_TYPE;
     const isWorkshopForm = WORKSHOP_TYPES.includes(newTx.type);
@@ -294,16 +309,20 @@ export default function DebtManagement() {
             {/* Top Row: Summary + Creditors */}
             <div className="flex flex-col lg:flex-row gap-4 mb-6 items-stretch">
                 {/* Global Stats Group */}
-                <div className="flex gap-3 shrink-0">
-                    <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm w-[220px]">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full lg:w-auto lg:shrink-0">
+                    <div className="min-w-0 lg:w-[190px] bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
                         <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tổng dư nợ hiện tại</p>
                         <h3 className="text-[16px] font-bold text-red-600 truncate">{formatCurrency(summary.total_debt)}</h3>
                     </div>
-                    <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm w-[190px]">
-                        <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Xưởng còn nợ tôi</p>
-                        <h3 className={`text-[16px] font-bold truncate ${Number(summary.total_workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(summary.total_workshop_balance)}</h3>
+                    <div className="min-w-0 lg:w-[160px] bg-teal-50 p-4 rounded-xl border border-teal-100 shadow-sm">
+                        <p className="text-[11px] font-bold text-teal-700 uppercase tracking-widest mb-1">Xưởng nợ tôi</p>
+                        <h3 className="text-[16px] font-bold text-teal-700 truncate">{formatCurrency(workshopTotals.owedToMe)}</h3>
                     </div>
-                    <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm w-[220px]">
+                    <div className="min-w-0 lg:w-[160px] bg-red-50 p-4 rounded-xl border border-red-100 shadow-sm">
+                        <p className="text-[11px] font-bold text-red-600 uppercase tracking-widest mb-1">Tôi nợ xưởng</p>
+                        <h3 className="text-[16px] font-bold text-red-600 truncate">{formatCurrency(workshopTotals.iOwe)}</h3>
+                    </div>
+                    <div className="min-w-0 lg:w-[190px] bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
                         <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tiền lãi trả hàng tháng</p>
                         <h3 className="text-[16px] font-bold text-orange-500 truncate">{formatCurrency(summary.total_monthly_interest)}</h3>
                     </div>
@@ -347,9 +366,9 @@ export default function DebtManagement() {
                                         <span className="text-gray-400">Dư nợ:</span>
                                         <span className="font-bold text-gray-700">{formatCurrency(sub.remaining_debt)}</span>
                                     </div>
-                                    {Number(sub.workshop_balance) !== 0 && <div className={`flex justify-between text-[12px] ${Number(sub.workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`} title="Số âm nghĩa là tôi đang nợ xưởng">
-                                        <span>Xưởng nợ tôi:</span>
-                                        <span className="font-bold">{formatCurrency(sub.workshop_balance)}</span>
+                                    {Number(sub.workshop_balance) !== 0 && <div className={`flex justify-between gap-2 text-[12px] ${getWorkshopBalanceDisplay(sub.workshop_balance).color}`}>
+                                        <span>{getWorkshopBalanceDisplay(sub.workshop_balance).label}:</span>
+                                        <span className="font-bold whitespace-nowrap">{getWorkshopBalanceDisplay(sub.workshop_balance).amount}</span>
                                     </div>}
                                     <div className="flex justify-between text-[11px]">
                                         <span className="text-gray-400">Lãi:</span>
@@ -391,7 +410,7 @@ export default function DebtManagement() {
                                     <th className="py-3 px-4 text-[13px] font-bold text-green-700 border-b border-r border-gray-200 w-36 text-right">Trả Lãi</th>
                                     <th className="py-3 px-4 text-[13px] font-bold text-teal-700 border-b border-r border-gray-200 w-40 text-right">Cọc / Hàng trả</th>
                                     <th className="py-3 px-4 text-[13px] font-bold text-gray-800 border-b w-40 text-right bg-gray-200/50">Dư Nợ Còn Lại</th>
-                                    <th className="py-3 px-4 text-[13px] font-bold text-teal-700 border-b w-40 text-right bg-teal-50/50">Xưởng Còn Nợ Tôi</th>
+                                    <th className="py-3 px-4 text-[13px] font-bold text-teal-700 border-b w-40 text-right bg-teal-50/50">Công Nợ Với Xưởng</th>
                                     <th className="py-3 px-2 text-[13px] font-bold text-gray-600 border-b w-24 text-center">Sửa/Xóa</th>
                                 </tr>
                             </thead>
@@ -603,7 +622,10 @@ export default function DebtManagement() {
                                             <td className={`py-3 px-4 text-[14px] font-bold text-right bg-gray-50/40 font-numeric ${Number(tx.running_balance) < 0 ? 'text-red-600' : 'text-gray-900'}`}>
                                                 {formatCurrency(tx.running_balance)}
                                             </td>
-                                            <td className={`py-3 px-4 text-[14px] font-bold text-right bg-teal-50/40 font-numeric ${Number(tx.workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(tx.workshop_balance)}</td>
+                                            <td className={`py-2.5 px-4 text-right bg-teal-50/40 font-numeric ${getWorkshopBalanceDisplay(tx.workshop_balance).color}`}>
+                                                <div className="text-[11px] font-medium leading-tight">{getWorkshopBalanceDisplay(tx.workshop_balance).label}</div>
+                                                <div className="text-[14px] font-bold leading-tight mt-1">{getWorkshopBalanceDisplay(tx.workshop_balance).amount}</div>
+                                            </td>
                                             <td className="py-3 px-1 text-center">
                                                 <div className="flex items-center justify-center gap-1 opacity-70 group-hover:opacity-100 transition-all">
                                                     <button
@@ -691,7 +713,7 @@ export default function DebtManagement() {
             {/* Total Summary Statistics Modal */}
             {statsModalOpen && (
                 <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[90vh]">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[90vh]">
                         <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
                             <div className="flex items-center gap-2">
                                 <span className="material-symbols-outlined text-orange-500">query_stats</span>
@@ -700,18 +722,22 @@ export default function DebtManagement() {
                             <button onClick={() => setStatsModalOpen(false)} className="text-gray-400 hover:text-gray-900"><span className="material-symbols-outlined text-[20px]">close</span></button>
                         </div>
                         <div className="p-6 overflow-y-auto custom-scrollbar">
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
                                 <div className="bg-red-50 p-5 rounded-2xl border border-red-100 text-center">
                                     <p className="text-[11px] font-bold text-red-600/70 uppercase tracking-widest mb-1.5">Tổng nợ tất cả</p>
                                     <h2 className="text-[24px] font-black text-red-700 tracking-tight">{formatCurrency(summary.total_debt)}</h2>
                                 </div>
+                                <div className="bg-teal-50 p-5 rounded-2xl border border-teal-100 text-center">
+                                    <p className="text-[11px] font-bold text-teal-700/70 uppercase tracking-widest mb-1.5">Xưởng nợ tôi</p>
+                                    <h2 className="text-[24px] font-black tracking-tight text-teal-700">{formatCurrency(workshopTotals.owedToMe)}</h2>
+                                </div>
+                                <div className="bg-red-50 p-5 rounded-2xl border border-red-100 text-center">
+                                    <p className="text-[11px] font-bold text-red-600/70 uppercase tracking-widest mb-1.5">Tôi nợ xưởng</p>
+                                    <h2 className="text-[24px] font-black tracking-tight text-red-600">{formatCurrency(workshopTotals.iOwe)}</h2>
+                                </div>
                                 <div className="bg-orange-50 p-5 rounded-2xl border border-orange-100 text-center">
                                     <p className="text-[11px] font-bold text-orange-600/70 uppercase tracking-widest mb-1.5">Lãi chi trả hàng tháng</p>
                                     <h2 className="text-[24px] font-black text-orange-700 tracking-tight">{formatCurrency(summary.total_monthly_interest)}</h2>
-                                </div>
-                                <div className="bg-teal-50 p-5 rounded-2xl border border-teal-100 text-center">
-                                    <p className="text-[11px] font-bold text-teal-700/70 uppercase tracking-widest mb-1.5">Xưởng còn nợ tôi</p>
-                                    <h2 className={`text-[24px] font-black tracking-tight ${Number(summary.total_workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(summary.total_workshop_balance)}</h2>
                                 </div>
                             </div>
 
@@ -721,7 +747,7 @@ export default function DebtManagement() {
                                         <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100">Chủ nợ</th>
                                         <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Lãi suất</th>
                                         <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Dư nợ hiện tại</th>
-                                        <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Xưởng còn nợ tôi</th>
+                                        <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Công nợ với xưởng</th>
                                         <th className="py-3 px-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100 text-right">Lãi cần trả hàng tháng</th>
                                     </tr>
                                 </thead>
@@ -731,14 +757,20 @@ export default function DebtManagement() {
                                             <td className="py-4 px-4 text-[13px] font-bold text-gray-800">{sub.name}</td>
                                             <td className="py-4 px-4 text-[13px] text-right font-medium text-gray-500">{sub.interest_rate_percent}%/tháng</td>
                                             <td className="py-4 px-4 text-[14px] text-right font-bold text-red-600 font-numeric">{formatCurrency(sub.remaining_debt)}</td>
-                                            <td className={`py-4 px-4 text-[14px] text-right font-bold font-numeric ${Number(sub.workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(sub.workshop_balance)}</td>
+                                            <td className={`py-3 px-4 text-right font-numeric ${getWorkshopBalanceDisplay(sub.workshop_balance).color}`}>
+                                                <div className="text-[11px] font-medium">{getWorkshopBalanceDisplay(sub.workshop_balance).label}</div>
+                                                <div className="text-[14px] font-bold">{getWorkshopBalanceDisplay(sub.workshop_balance).amount}</div>
+                                            </td>
                                             <td className="py-4 px-4 text-[14px] text-right font-bold text-orange-500 font-numeric">{formatCurrency(sub.monthly_interest)}</td>
                                         </tr>
                                     ))}
                                     <tr className="bg-gray-50/80">
-                                        <td colSpan="2" className="py-5 px-4 text-[13px] font-black text-gray-900 uppercase">TỔNG CỘNG HÀNG THÁNG</td>
+                                        <td colSpan="2" className="py-5 px-4 text-[13px] font-black text-gray-900 uppercase">TỔNG CỘNG</td>
                                         <td className="py-5 px-4 text-[18px] text-right font-black text-red-700 border-t-2 border-red-200 font-numeric">{formatCurrency(summary.total_debt)}</td>
-                                        <td className={`py-5 px-4 text-[18px] text-right font-black border-t-2 border-teal-200 font-numeric ${Number(summary.total_workshop_balance) < 0 ? 'text-red-600' : 'text-teal-700'}`}>{formatCurrency(summary.total_workshop_balance)}</td>
+                                        <td className="py-3 px-4 text-right border-t-2 border-teal-200 font-numeric">
+                                            <div className="text-[11px] font-bold text-teal-700">Xưởng nợ tôi: {formatCurrency(workshopTotals.owedToMe)}</div>
+                                            <div className="text-[11px] font-bold text-red-600 mt-1">Tôi nợ xưởng: {formatCurrency(workshopTotals.iOwe)}</div>
+                                        </td>
                                         <td className="py-5 px-4 text-[18px] text-right font-black text-orange-700 border-t-2 border-orange-200 font-numeric">{formatCurrency(summary.total_monthly_interest)}</td>
                                     </tr>
                                 </tbody>

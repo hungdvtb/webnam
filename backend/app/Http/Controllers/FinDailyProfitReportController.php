@@ -2164,6 +2164,7 @@ class FinDailyProfitReportController extends Controller
         $request->validate([
             'month' => ['required', 'regex:/^\d{4}-\d{2}$/'],
             'ad_channel' => ['nullable', 'string'],
+            'status' => ['nullable', 'string', 'max:100'],
             'manager_user_id' => ['nullable'],
             'profit_center_id' => ['nullable'],
         ]);
@@ -2190,12 +2191,26 @@ class FinDailyProfitReportController extends Controller
             'ad_channel' => $adChannel,
             'profit_scope' => $profitScope,
         ]);
+        $availableStatuses = $orders
+            ->pluck('status')
+            ->filter(fn ($status) => $status !== null && trim((string) $status) !== '')
+            ->map(fn ($status) => (string) $status)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+        $statusFilter = trim((string) $request->input('status', ''));
+        if ($statusFilter !== '') {
+            $orders = $orders->filter(fn (Order $order) => (string) $order->status === $statusFilter);
+        }
 
         $dailyRevenueTotal = 0.0;
         $monthlyRevenueTotal = 0.0;
+        $totalOrderAmount = 0.0;
         $rows = [];
 
         foreach ($orders as $order) {
+            $totalOrderAmount += (float) ($order->total_price ?? 0);
             $dailyIncluded = $this->isDailyRevenueReconciliationOrder($order);
             $monthlyIncluded = $this->isMonthlyRevenueReconciliationOrder($order);
             $dailyRevenue = $dailyIncluded ? (float) ($order->total_price ?? 0) : 0.0;
@@ -2280,6 +2295,8 @@ class FinDailyProfitReportController extends Controller
                 'end_date' => $endDate,
                 'ad_channel' => $adChannel,
                 'ad_channel_label' => $this->reportAdChannelLabel($adChannel),
+                'status_filter' => $statusFilter,
+                'available_statuses' => $availableStatuses,
                 'profit_scope' => $profitScope,
                 'profit_scope_label' => $profitScope['label'] ?? '',
                 'summary' => [
@@ -2287,6 +2304,8 @@ class FinDailyProfitReportController extends Controller
                     'monthly_revenue' => round($monthlyRevenueTotal, 2),
                     'difference' => round($dailyRevenueTotal - $monthlyRevenueTotal, 2),
                     'different_order_count' => count($rows),
+                    'order_count' => $orders->count(),
+                    'total_order_amount' => round($totalOrderAmount, 2),
                 ],
                 'reason_summary' => $reasonSummary,
                 'orders' => $rows,

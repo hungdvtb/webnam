@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { financeApi } from '../../services/api';
+import { financeApi, orderStatusApi } from '../../services/api';
 
 const formatNumber = (value) =>
     new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(Number(value || 0));
@@ -33,6 +33,8 @@ const AD_CHANNEL_OPTIONS = [
     { value: 'facebook', label: 'Facebook' },
     { value: 'google', label: 'Google' },
 ];
+
+const EMPTY_LIST = [];
 
 const STATUS_LABELS = {
     pending: 'Chờ xử lý',
@@ -114,14 +116,18 @@ const RevenueReconciliationReport = () => {
     const navigate = useNavigate();
     const [month, setMonth] = useState(() => formatMonthInput(new Date()));
     const [adChannel, setAdChannel] = useState('all');
+    const [statusFilter, setStatusFilter] = useState('');
+    const [statusCatalog, setStatusCatalog] = useState([]);
     const [search, setSearch] = useState('');
     const [reasonFilter, setReasonFilter] = useState('all');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [report, setReport] = useState(null);
     const [reloadKey, setReloadKey] = useState(0);
+    const requestIdRef = useRef(0);
 
     const loadReport = useCallback(async () => {
+        const requestId = ++requestIdRef.current;
         setLoading(true);
         setError('');
 
@@ -129,24 +135,49 @@ const RevenueReconciliationReport = () => {
             const response = await financeApi.getRevenueReconciliation({
                 month,
                 ad_channel: adChannel,
+                status: statusFilter || undefined,
             });
 
-            setReport(response?.data?.data || null);
+            if (requestId === requestIdRef.current) setReport(response?.data?.data || null);
         } catch (requestError) {
-            setReport(null);
-            setError(requestError.response?.data?.message || 'Không tải được bảng đối soát doanh thu.');
+            if (requestId === requestIdRef.current) {
+                setReport(null);
+                setError(requestError.response?.data?.message || 'Không tải được bảng đối soát doanh thu.');
+            }
         } finally {
-            setLoading(false);
+            if (requestId === requestIdRef.current) setLoading(false);
         }
-    }, [adChannel, month]);
+    }, [adChannel, month, statusFilter]);
+
+    useEffect(() => {
+        let active = true;
+        orderStatusApi.getAll()
+            .then((response) => {
+                if (active && Array.isArray(response?.data)) setStatusCatalog(response.data);
+            })
+            .catch(() => {});
+        return () => { active = false; };
+    }, []);
 
     useEffect(() => {
         loadReport();
     }, [loadReport, reloadKey]);
 
-    const orders = report?.orders || [];
+    const orders = report?.orders || EMPTY_LIST;
     const summary = report?.summary || {};
-    const reasonSummary = report?.reason_summary || [];
+    const reasonSummary = report?.reason_summary || EMPTY_LIST;
+    const statusNames = useMemo(() => new Map(
+        statusCatalog.map((status) => [String(status.code), status.name]),
+    ), [statusCatalog]);
+    const statusOptions = useMemo(() => {
+        const values = new Set(report?.available_statuses || []);
+        if (statusFilter) values.add(statusFilter);
+        return Array.from(values).map((value) => ({
+            value,
+            label: statusNames.get(value) || getStatusLabel(value),
+        })).sort((left, right) => left.label.localeCompare(right.label, 'vi'));
+    }, [report?.available_statuses, statusFilter, statusNames]);
+    const selectedStatusLabel = statusNames.get(statusFilter) || getStatusLabel(statusFilter);
 
     const filteredOrders = useMemo(() => {
         const normalizedSearch = normalizeText(search);
@@ -207,6 +238,7 @@ const RevenueReconciliationReport = () => {
                             <h1 className="truncate text-[22px] font-black tracking-tight text-gray-900">Đối soát doanh thu</h1>
                             <div className="mt-1 text-[12px] font-semibold text-gray-500">
                                 {report?.month_label || month} · {report?.ad_channel_label || 'Tất cả'}
+                                {statusFilter ? ` · Trạng thái: ${selectedStatusLabel}` : ''}
                             </div>
                         </div>
                     </div>
@@ -253,10 +285,10 @@ const RevenueReconciliationReport = () => {
             ) : null}
 
             <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-                <SummaryMetric label="Doanh thu báo cáo ngày" value={formatNumber(summary.daily_revenue)} tone="blue" />
-                <SummaryMetric label="Doanh thu báo cáo tháng" value={formatNumber(summary.monthly_revenue)} tone="green" />
-                <SummaryMetric label="Chênh lệch" value={formatNumber(difference)} tone={difference >= 0 ? 'red' : 'green'} />
-                <SummaryMetric label="Đơn gây lệch" value={formatNumber(summary.different_order_count)} />
+                <SummaryMetric label="Doanh thu báo cáo ngày" value={loading ? '…' : formatNumber(summary.daily_revenue)} tone="blue" />
+                <SummaryMetric label="Doanh thu báo cáo tháng" value={loading ? '…' : formatNumber(summary.monthly_revenue)} tone="green" />
+                <SummaryMetric label="Chênh lệch" value={loading ? '…' : formatNumber(difference)} tone={difference >= 0 ? 'red' : 'green'} />
+                <SummaryMetric label="Đơn gây lệch" value={loading ? '…' : formatNumber(summary.different_order_count)} />
             </div>
 
             <div className="mb-4 rounded-md border border-gray-200 bg-white p-4 shadow-sm">
@@ -272,6 +304,20 @@ const RevenueReconciliationReport = () => {
                                 className="h-10 w-full rounded-md border border-gray-200 bg-gray-50 pl-10 pr-3 text-[13px] font-semibold text-gray-700 outline-none focus:border-emerald-500 focus:bg-white"
                             />
                         </div>
+                        <select
+                            value={statusFilter}
+                            onChange={(event) => {
+                                setStatusFilter(event.target.value);
+                                setReasonFilter('all');
+                            }}
+                            aria-label="Lọc theo trạng thái đơn"
+                            className="h-10 rounded-md border border-gray-200 bg-gray-50 px-3 text-[13px] font-bold text-gray-700 outline-none focus:border-emerald-500 focus:bg-white"
+                        >
+                            <option value="">Tất cả trạng thái</option>
+                            {statusOptions.map((option) => (
+                                <option key={option.value} value={option.value}>{option.label}</option>
+                            ))}
+                        </select>
                         <select
                             value={reasonFilter}
                             onChange={(event) => setReasonFilter(event.target.value)}
@@ -302,6 +348,15 @@ const RevenueReconciliationReport = () => {
                         ))}
                     </div>
                 </div>
+                {statusFilter && !loading && !error ? (
+                    <div className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] font-semibold text-emerald-900">
+                        <span>Trạng thái {selectedStatusLabel}: </span>
+                        <strong>{formatNumber(summary.order_count)} đơn</strong>
+                        <span> · Tổng tiền đơn: </span>
+                        <strong>{formatNumber(summary.total_order_amount)} đ</strong>
+                        <span className="ml-2 text-[11px] font-normal text-emerald-700">(bảng dưới chỉ liệt kê đơn gây lệch)</span>
+                    </div>
+                ) : null}
             </div>
 
             <div className="overflow-hidden rounded-md border border-gray-200 bg-white shadow-sm">
@@ -344,7 +399,7 @@ const RevenueReconciliationReport = () => {
                                     <td className="px-4 py-3 align-top font-semibold text-gray-600">{formatDateTime(order.officialized_at)}</td>
                                     <td className="px-4 py-3 align-top">
                                         <span className={`inline-flex rounded-full border px-2.5 py-1 text-[11px] font-black ${statusBadgeClass(order.status)}`}>
-                                            {getStatusLabel(order.status)}
+                                            {statusNames.get(order.status) || getStatusLabel(order.status)}
                                         </span>
                                     </td>
                                     <td className="px-4 py-3 align-top font-semibold text-gray-600">{getOrderTypeLabel(order.order_type)}</td>

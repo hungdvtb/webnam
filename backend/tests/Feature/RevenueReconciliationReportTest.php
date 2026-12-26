@@ -19,7 +19,7 @@ class RevenueReconciliationReportTest extends TestCase
             'name' => 'Revenue Reconciliation Test Account',
         ]);
 
-        $user = User::factory()->create();
+        $user = User::factory()->create(['is_admin' => true]);
         $user->accounts()->attach($account->id, ['role' => 'owner']);
         Sanctum::actingAs($user);
 
@@ -52,7 +52,7 @@ class RevenueReconciliationReportTest extends TestCase
             'report_revenue_total' => 0,
         ]);
 
-        $typeMismatchOrder = $this->createOrder($account, [
+        $customTypeOrder = $this->createOrder($account, [
             'order_number' => 'REC-CUSTOM-TYPE',
             'order_type' => 'custom_type',
             'total_price' => 200,
@@ -85,9 +85,9 @@ class RevenueReconciliationReportTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.month_key', '2026-04')
             ->assertJsonPath('data.summary.daily_revenue', 2700)
-            ->assertJsonPath('data.summary.monthly_revenue', 1600)
-            ->assertJsonPath('data.summary.difference', 1100)
-            ->assertJsonPath('data.summary.different_order_count', 4);
+            ->assertJsonPath('data.summary.monthly_revenue', 1800)
+            ->assertJsonPath('data.summary.difference', 900)
+            ->assertJsonPath('data.summary.different_order_count', 3);
 
         $rows = collect($response->json('data.orders'))->keyBy('id');
 
@@ -100,8 +100,48 @@ class RevenueReconciliationReportTest extends TestCase
         $this->assertSame(300.0, (float) $rows[$zeroRevenueOrder->id]['difference']);
         $this->assertContains('report_revenue_zero', $rows[$zeroRevenueOrder->id]['reason_codes']);
 
-        $this->assertSame(200.0, (float) $rows[$typeMismatchOrder->id]['difference']);
-        $this->assertContains('order_type_mismatch', $rows[$typeMismatchOrder->id]['reason_codes']);
+        $this->assertFalse($rows->has($customTypeOrder->id));
+    }
+
+    public function test_status_filter_updates_totals_and_keeps_all_order_amount_visible(): void
+    {
+        $account = Account::query()->create(['name' => 'Status Filter Test Account']);
+        $user = User::factory()->create(['is_admin' => true]);
+        $user->accounts()->attach($account->id, ['role' => 'owner']);
+        Sanctum::actingAs($user);
+
+        $headers = ['X-Account-Id' => (string) $account->id];
+        $returnedOrder = $this->createOrder($account, [
+            'order_number' => 'REC-RETURNED',
+            'status' => 'returned',
+            'total_price' => 300,
+        ]);
+        $this->createOrder($account, [
+            'order_number' => 'REC-RETURNED-EXCHANGE',
+            'status' => 'returned',
+            'order_type' => Order::TYPE_EXCHANGE_RETURN,
+            'total_price' => 200,
+        ]);
+        $this->createOrder($account, [
+            'order_number' => 'REC-PROCESSING',
+            'status' => 'processing',
+            'total_price' => 500,
+        ]);
+
+        $response = $this
+            ->getJson('/api/finance/daily-pnl/revenue-reconciliation?month=2026-04&status=returned', $headers)
+            ->assertOk()
+            ->assertJsonPath('data.status_filter', 'returned')
+            ->assertJsonPath('data.summary.order_count', 2)
+            ->assertJsonPath('data.summary.total_order_amount', 500)
+            ->assertJsonPath('data.summary.daily_revenue', 300)
+            ->assertJsonPath('data.summary.monthly_revenue', 0)
+            ->assertJsonPath('data.summary.difference', 300)
+            ->assertJsonPath('data.summary.different_order_count', 1);
+
+        $this->assertContains('processing', $response->json('data.available_statuses'));
+        $this->assertContains('returned', $response->json('data.available_statuses'));
+        $this->assertSame([$returnedOrder->id], array_column($response->json('data.orders'), 'id'));
     }
 
     private function createOrder(Account $account, array $attributes): Order

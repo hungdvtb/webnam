@@ -6841,6 +6841,58 @@ class OrderController extends Controller
         ]);
     }
 
+    private function purgeExpiredPrintBatches(): void
+    {
+        DB::table('order_print_batches')
+            ->where('printed_at', '<', now()->subDays(3))
+            ->delete();
+    }
+
+    public function printHistory(Request $request)
+    {
+        $accountId = $this->resolveAccountId($request);
+        abort_if($accountId < 1, 404);
+        $this->purgeExpiredPrintBatches();
+
+        $batches = DB::table('order_print_batches')
+            ->where('account_id', $accountId)
+            ->where('printed_at', '>=', now()->subDays(3))
+            ->orderByDesc('printed_at')
+            ->orderByDesc('id')
+            ->get(['id', 'template', 'order_count', 'order_summary', 'printed_at'])
+            ->map(fn ($batch) => [
+                'id' => (int) $batch->id,
+                'template' => $batch->template,
+                'order_count' => (int) $batch->order_count,
+                'orders' => json_decode($batch->order_summary, true) ?: [],
+                'printed_at' => Carbon::parse($batch->printed_at)->toISOString(),
+            ]);
+
+        return response()->json(['data' => $batches, 'retention_days' => 3]);
+    }
+
+    public function printHistoryBatch(Request $request, int $batchId)
+    {
+        $accountId = $this->resolveAccountId($request);
+        abort_if($accountId < 1, 404);
+        $this->purgeExpiredPrintBatches();
+
+        $batch = DB::table('order_print_batches')
+            ->where('account_id', $accountId)
+            ->where('printed_at', '>=', now()->subDays(3))
+            ->where('id', $batchId)
+            ->first();
+        abort_unless($batch, 404);
+
+        return response()->json(['data' => [
+            'id' => (int) $batch->id,
+            'template' => $batch->template,
+            'order_count' => (int) $batch->order_count,
+            'printed_at' => Carbon::parse($batch->printed_at)->toISOString(),
+            'orders' => json_decode($batch->print_data, true) ?: [],
+        ]]);
+    }
+
     private function persistOrderMutation(Order $order, Request $request, ?string $forcedTargetKind = null): Order
     {
         $requestedKind = $this->resolveRequestedOrderKindForMutation($request, $order, $forcedTargetKind);
@@ -7076,6 +7128,8 @@ class OrderController extends Controller
         $validated = $request->validate([
             'ids' => 'required|array|min:1',
             'ids.*' => 'integer',
+            'template' => 'sometimes|in:warehouse,customer',
+            'source_history_id' => 'sometimes|nullable|integer|min:1',
         ]);
 
         $ids = collect($validated['ids'])
@@ -7089,6 +7143,41 @@ class OrderController extends Controller
         }
 
         $accountId = $this->resolveAccountId($request);
+        abort_if($accountId < 1, 404);
+        $this->purgeExpiredPrintBatches();
+        $sourceBatch = null;
+        if (!empty($validated['source_history_id'])) {
+            $sourceBatch = DB::table('order_print_batches')
+                ->where('account_id', $accountId)
+                ->where('printed_at', '>=', now()->subDays(3))
+                ->where('id', (int) $validated['source_history_id'])
+                ->first();
+            abort_unless($sourceBatch, 404);
+        }
+
+        $template = $sourceBatch?->template ?? ($validated['template'] ?? 'warehouse');
+        if ($sourceBatch) {
+            $printData = json_decode($sourceBatch->print_data, true) ?: [];
+            $ids = collect($printData)->pluck('id')->map(fn ($id) => (int) $id)->filter()->unique()->values();
+        } else {
+            $positions = $ids->flip();
+            $printableOrders = $this->scopedOrderQuery($request)
+                ->whereIn('id', $ids->all())
+                ->select([
+                    'id', 'account_id', 'order_number', 'customer_name', 'customer_phone',
+                    'shipping_address', 'province', 'district', 'ward', 'notes',
+                    'total_price', 'created_at', 'draft_created_at', 'officialized_at', 'order_kind',
+                ])
+                ->with($this->orderPrintRelations())
+                ->get()
+                ->sortBy(fn (Order $order) => $positions->get((int) $order->id, PHP_INT_MAX))
+                ->values();
+            $printData = $this->transformPrintableOrders($printableOrders);
+        }
+        if (!$printData) {
+            return response()->json(['message' => 'Không có dữ liệu đơn hàng để lưu lịch sử in.'], 404);
+        }
+
         OrderStatusCatalog::ensurePrintedStatus($accountId);
 
         $orders = $this->scopedOrderQuery($request)
@@ -7105,7 +7194,7 @@ class OrderController extends Controller
             ])
             ->get();
 
-        if ($orders->isEmpty()) {
+        if ($orders->isEmpty() && !$sourceBatch) {
             return response()->json(['message' => 'Không tìm thấy đơn hàng để cập nhật trạng thái in.'], 404);
         }
 
@@ -7115,7 +7204,7 @@ class OrderController extends Controller
         $printCounts = [];
         $printedAt = now();
 
-        DB::transaction(function () use ($orders, $printedAt, &$updatedIds, &$statusPreservedIds, &$statusIgnoredIds, &$printCounts) {
+        DB::transaction(function () use ($orders, $printedAt, $accountId, $template, $printData, &$updatedIds, &$statusPreservedIds, &$statusIgnoredIds, &$printCounts) {
             foreach ($orders as $order) {
                 $nextPrintCount = max((int) ($order->print_count ?? 0), 0) + 1;
                 $updatePayload = [
@@ -7157,11 +7246,25 @@ class OrderController extends Controller
                 $updatedIds[] = (int) $order->id;
                 $printCounts[(string) $order->id] = $nextPrintCount;
             }
+
+            DB::table('order_print_batches')->insert([
+                'account_id' => $accountId,
+                'user_id' => Auth::id(),
+                'template' => $template,
+                'order_count' => count($printData),
+                'order_summary' => json_encode(array_map(fn ($order) => [
+                    'id' => (int) ($order['id'] ?? 0),
+                    'order_number' => (string) ($order['order_number'] ?? ''),
+                    'customer_name' => (string) ($order['customer_name'] ?? ''),
+                ], $printData), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                'print_data' => json_encode($printData, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                'printed_at' => $printedAt,
+            ]);
         });
 
         return response()->json([
             'message' => 'Đã ghi nhận thao tác in đơn.',
-            'recorded_count' => count($printCounts),
+            'recorded_count' => count($printData),
             'updated_count' => count($updatedIds),
             'preserved_count' => count($statusPreservedIds),
             'ignored_count' => count($statusIgnoredIds),

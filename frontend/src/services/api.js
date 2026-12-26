@@ -884,7 +884,9 @@ export const orderApi = {
         return response;
     }),
     getPrintData: (ids) => api.post('/orders/print-data', { ids }),
-    markPrinted: (ids) => api.post('/orders/mark-printed', { ids }).then((response) => {
+    getPrintHistory: () => api.get('/orders/print-history'),
+    getPrintHistoryBatch: (id) => api.get(`/orders/print-history/${id}`),
+    markPrinted: (ids, options = {}) => api.post('/orders/mark-printed', { ids, ...options }).then((response) => {
         const normalizedIds = Array.isArray(ids) ? ids : [ids];
         normalizedIds.forEach((id) => {
             if (!id) return;

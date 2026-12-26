@@ -41,6 +41,7 @@ const OrderDetail = () => {
     const [printConfirmOpen, setPrintConfirmOpen] = useState(false);
     const [confirmingPrinted, setConfirmingPrinted] = useState(false);
     const [printSession, setPrintSession] = useState(null);
+    const [printedTemplate, setPrintedTemplate] = useState(DEFAULT_ORDER_PRINT_TEMPLATE);
     const [printError, setPrintError] = useState('');
 
     const [orderStatuses, setOrderStatuses] = useState([]);
@@ -114,6 +115,7 @@ const OrderDetail = () => {
             });
 
             setPrintSession(session);
+            setPrintedTemplate(template);
             setPrintConfirmOpen(true);
         } catch (error) {
             console.error('Print order error:', error);
@@ -128,7 +130,7 @@ const OrderDetail = () => {
 
         setConfirmingPrinted(true);
         try {
-            await orderApi.markPrinted([Number(id)]);
+            await orderApi.markPrinted([Number(id)], { template: printedTemplate });
             const response = await orderApi.getOne(id);
             setOrder(response.data);
             closePrintSession(printSession);

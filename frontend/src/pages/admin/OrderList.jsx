@@ -29,6 +29,7 @@ import OrderInventorySlipDrawer from '../../components/admin/OrderInventorySlipD
 import BatchReturnSlipModal from '../../components/admin/BatchReturnSlipModal';
 import PrintCompletionConfirmModal from '../../components/admin/PrintCompletionConfirmModal';
 import OrderPrintTemplateModal from '../../components/admin/OrderPrintTemplateModal';
+import OrderPrintHistoryModal from './OrderPrintHistoryModal';
 import ViettelPostTrackingImportModal from '../../components/admin/ViettelPostTrackingImportModal';
 import AdminMultiSelect from '../../components/admin/AdminMultiSelect';
 import AdminStatusBadge from '../../components/admin/AdminStatusBadge';
@@ -5804,6 +5805,7 @@ const OrderList = () => {
 
     const [notification, setNotification] = useState(null);
     const [printingOrders, setPrintingOrders] = useState(false);
+    const [printHistoryOpen, setPrintHistoryOpen] = useState(false);
     const [printTemplateState, setPrintTemplateState] = useState({
         open: false,
         ids: [],
@@ -5820,6 +5822,8 @@ const OrderList = () => {
         printableCount: 0,
         submitting: false,
         session: null,
+        template: DEFAULT_ORDER_PRINT_TEMPLATE,
+        sourceHistoryId: null,
     });
     const [shippingAlerts, setShippingAlerts] = useState([]);
     const [showShippingAlerts, setShowShippingAlerts] = useState(false);
@@ -7587,6 +7591,8 @@ const OrderList = () => {
                 printableCount: printableOrders.length,
                 submitting: false,
                 session: printSession,
+                template,
+                sourceHistoryId: null,
             });
         } catch (error) {
             console.error('Print orders error', error);
@@ -7597,6 +7603,38 @@ const OrderList = () => {
         } finally {
             setPrintingOrders(false);
         }
+    };
+
+    const handleHistoryReprint = async (batch) => {
+        if (printingOrders || printConfirmState.open) return;
+        setPrintingOrders(true);
+        try {
+            const printSession = await printOrders(batch.orders, {
+                ownerWindow: window,
+                template: batch.template,
+            });
+            setPrintHistoryOpen(false);
+            setPrintConfirmState({
+                open: true,
+                ids: batch.orders.map((order) => Number(order.id)).filter((id) => id > 0),
+                printableCount: batch.orders.length,
+                submitting: false,
+                session: printSession,
+                template: batch.template,
+                sourceHistoryId: batch.id,
+            });
+        } finally {
+            setPrintingOrders(false);
+        }
+    };
+
+    const handleViewHistoryOrders = (ids) => {
+        const nextFilters = createDefaultOrderFilters('', ids);
+        setFilters(nextFilters);
+        setTempFilters(nextFilters);
+        setSelectedIds([]);
+        setPrintHistoryOpen(false);
+        fetchOrders(1, nextFilters);
     };
 
     const handleBulkExportPdf = async () => {
@@ -7622,7 +7660,7 @@ const OrderList = () => {
 
             // Mark as printed and refresh
             try {
-                await orderApi.markPrinted(ids);
+                await orderApi.markPrinted(ids, { template: 'customer' });
                 await fetchOrders(pagination.current_page || 1, filters, pagination.per_page, sortConfig);
                 setSelectedIds([]);
             } catch (markError) {
@@ -8288,6 +8326,8 @@ const OrderList = () => {
             printableCount: 0,
             submitting: false,
             session: null,
+            template: DEFAULT_ORDER_PRINT_TEMPLATE,
+            sourceHistoryId: null,
         }));
     }, [printConfirmState.session]);
 
@@ -8298,7 +8338,10 @@ const OrderList = () => {
         try {
             setPrintConfirmState((prev) => ({ ...prev, submitting: true }));
 
-            const markResponse = await orderApi.markPrinted(ids);
+            const markResponse = await orderApi.markPrinted(ids, {
+                template: printConfirmState.template,
+                source_history_id: printConfirmState.sourceHistoryId,
+            });
             const markSummary = markResponse?.data || {};
             const recordedCount = Number(markSummary.recorded_count || 0);
             const updatedCount = Number(markSummary.updated_count || 0);
@@ -8338,7 +8381,7 @@ const OrderList = () => {
                 message: error.response?.data?.message || error.message || 'Không thể ghi nhận trạng thái in đơn hàng.',
             });
         }
-    }, [closePrintConfirmation, fetchOrders, filters, pagination.current_page, pagination.per_page, printConfirmState.ids, printConfirmState.submitting, sortConfig]);
+    }, [closePrintConfirmation, fetchOrders, filters, pagination.current_page, pagination.per_page, printConfirmState.ids, printConfirmState.submitting, printConfirmState.template, printConfirmState.sourceHistoryId, sortConfig]);
 
     const currentListUrl = useMemo(() => `${location.pathname}${location.search}`, [location.pathname, location.search]);
     const persistCurrentOrderListState = useCallback((overrides = {}) => {
@@ -9101,6 +9144,7 @@ const OrderList = () => {
                             <>
                                 <button onClick={handleBulkDuplicate} disabled={selectedIds.length === 0} title="Sao chép đơn hàng" className={`h-9 w-9 rounded-sm border flex items-center justify-center transition-all ${selectedIds.length > 0 ? 'bg-white text-primary border-primary/20 hover:bg-primary/5 shadow-sm' : 'bg-white text-primary/30 border-primary/10 cursor-not-allowed'}`}><span className="material-symbols-outlined text-[18px]">content_copy</span></button>
                                 <button onClick={handleBulkPrint} disabled={selectedIds.length === 0 || printingOrders || printConfirmState.open || printTemplateState.open} title="In đơn" className={`h-9 w-9 rounded-sm border flex items-center justify-center transition-all ${selectedIds.length > 0 && !printingOrders && !printConfirmState.open && !printTemplateState.open ? 'bg-white text-primary border-primary/20 hover:bg-primary/5 shadow-sm' : 'bg-white text-primary/30 border-primary/10 cursor-not-allowed'}`}><span className={`material-symbols-outlined text-[18px] ${printingOrders ? 'animate-refresh-spin' : ''}`}>{printingOrders ? 'progress_activity' : 'local_printshop'}</span></button>
+                                {isMainView && <button type="button" onClick={() => setPrintHistoryOpen(true)} disabled={printingOrders || printConfirmState.open} title="Lịch sử in đơn (3 ngày)" aria-label="Lịch sử in đơn" className="flex h-9 w-9 items-center justify-center rounded-sm border border-primary/20 bg-white text-primary shadow-sm transition-all hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-40"><span className="material-symbols-outlined text-[18px]">history</span></button>}
                                 <button
                                     type="button"
                                     onClick={openWarehousePickingReplacementModal}
@@ -10793,6 +10837,12 @@ const OrderList = () => {
                 loading={printingOrders}
                 onClose={closePrintTemplateModal}
                 onSelect={handleBulkPrintWithTemplate}
+            />
+            <OrderPrintHistoryModal
+                open={printHistoryOpen}
+                onClose={() => setPrintHistoryOpen(false)}
+                onReprint={handleHistoryReprint}
+                onViewOrders={handleViewHistoryOrders}
             />
 
             <StatusDropdownPortal

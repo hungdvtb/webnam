@@ -241,6 +241,8 @@ Route::middleware(['auth:sanctum', 'admin-permission'])->group(function () {
     Route::post('/orders/quick-dispatch', [\App\Http\Controllers\Api\OrderController::class , 'quickDispatch']);
     Route::post('/orders/print-data', [\App\Http\Controllers\Api\OrderController::class , 'printData']);
     Route::post('/orders/mark-printed', [\App\Http\Controllers\Api\OrderController::class , 'markPrinted']);
+    Route::get('/orders/print-history', [\App\Http\Controllers\Api\OrderController::class , 'printHistory']);
+    Route::get('/orders/print-history/{batchId}', [\App\Http\Controllers\Api\OrderController::class , 'printHistoryBatch'])->whereNumber('batchId');
     Route::post('/orders/inventory-returns/batch-preview', [\App\Http\Controllers\Api\OrderController::class , 'previewBatchReturn']);
     Route::post('/orders/inventory-returns/batch', [\App\Http\Controllers\Api\OrderController::class , 'storeBatchReturn']);
     Route::get('/orders/inventory-returns/{documentId}', [\App\Http\Controllers\Api\OrderController::class , 'showBatchReturn'])->whereNumber('documentId');
